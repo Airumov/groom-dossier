@@ -1,0 +1,1173 @@
+import {
+  getAllDogs,
+  saveDog,
+  deleteDogAndVisits,
+  getAllVisits,
+  saveVisit,
+  deleteVisit,
+  getSetting,
+  setSetting,
+  exportAllData,
+  importAllData,
+  clearAllData
+} from './db.js';
+
+const DEFAULT_BEHAVIOR_TAGS = [
+  { label: 'Кусается', type: 'danger' },
+  { label: 'Нужен намордник', type: 'danger' },
+  { label: 'Агрессия к собакам', type: 'danger' },
+  { label: 'Боится фена', type: 'warn' },
+  { label: 'Боится когтереза', type: 'warn' },
+  { label: 'Не любит воду', type: 'warn' },
+  { label: 'Тревожный / дрожит', type: 'warn' },
+  { label: 'Вырывается на столе', type: 'warn' },
+  { label: 'Спокойный', type: 'good' },
+  { label: 'Любит лакомства', type: 'good' }
+];
+
+const DEFAULT_PROCEDURES = [
+  'Комплекс',
+  'Гигиена',
+  'Стрижка',
+  'Вычес / Экспресс-линька',
+  'Тримминг',
+  'Купание и сушка',
+  'Когти',
+  'Уши / Глаза',
+  'Разбор колтунов'
+];
+
+const state = {
+  dogs: [],
+  visits: [],
+  customTags: [],
+  activeTab: 'dogs',
+  searchQuery: '',
+  visitsSearchQuery: '',
+  activeFilter: 'all',
+  currentDossierDogId: null,
+  draftPhoto: null,
+  draftVisitPhotos: [],
+  selectedTags: [],
+  selectedProcedures: []
+};
+
+const $ = (id) => document.getElementById(id);
+
+// Utilities
+function uid(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function todayISO() {
+  const d = new Date();
+  const offset = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+}
+
+function addWeeksISO(dateStr, weeks) {
+  if (!dateStr || !weeks) return '';
+  const d = new Date(`${dateStr}T12:00:00`);
+  d.setDate(d.getDate() + Number(weeks) * 7);
+  return d.toISOString().slice(0, 10);
+}
+
+function diffDaysFromToday(dateStr) {
+  if (!dateStr) return null;
+  const today = new Date(`${todayISO()}T00:00:00`);
+  const target = new Date(`${dateStr}T00:00:00`);
+  return Math.round((target - today) / 86400000);
+}
+
+function formatDateRu(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-');
+  if (!y || !m || !d) return dateStr;
+  return `${d}.${m}.${y}`;
+}
+
+function formatMoney(num) {
+  return `${Number(num || 0).toLocaleString('ru-RU')} ₽`;
+}
+
+function normalizePhoneDigits(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('8')) {
+    return '7' + digits.slice(1);
+  }
+  return digits;
+}
+
+function matchesPhoneQuery(phone, rawQuery) {
+  const qDigits = String(rawQuery || '').replace(/\D/g, '');
+  if (!qDigits) return false;
+  const rawDigits = String(phone || '').replace(/\D/g, '');
+  const normPhone = normalizePhoneDigits(phone);
+  const altQuery = qDigits.startsWith('8') ? '7' + qDigits.slice(1) : qDigits;
+  return (
+    rawDigits.includes(qDigits) ||
+    normPhone.includes(qDigits) ||
+    normPhone.includes(altQuery)
+  );
+}
+
+function matchesDogSearch(dog, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
+  if (matchesPhoneQuery(dog.ownerPhone, q)) return true;
+  const dogVisits = state.visits.filter((v) => v.dogId === dog.id);
+  const haystack = [
+    dog.name,
+    dog.breed,
+    dog.ownerName,
+    dog.ownerPhone,
+    dog.ownerMessenger,
+    dog.behaviorNotes,
+    dog.groomingPrefs,
+    ...(dog.behaviorTags || []),
+    ...dogVisits.flatMap((v) => [...(v.procedures || []), v.notes || ''])
+  ]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(q);
+}
+
+function showToast(msg) {
+  const toast = $('toast');
+  toast.textContent = msg;
+  toast.classList.remove('hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toast.classList.add('hidden'), 2600);
+}
+
+function getTagType(label) {
+  const found = DEFAULT_BEHAVIOR_TAGS.find((t) => t.label === label);
+  return found ? found.type : 'neutral';
+}
+
+function getDueBadge(nextVisitDate) {
+  const diff = diffDaysFromToday(nextVisitDate);
+  if (diff === null) return null;
+  if (diff < 0) {
+    return { text: `Просрочен на ${Math.abs(diff)} дн.`, cls: 'overdue', urgent: true };
+  }
+  if (diff === 0) {
+    return { text: 'Сегодня!', cls: 'overdue', urgent: true };
+  }
+  if (diff <= 7) {
+    return { text: `Через ${diff} дн.`, cls: 'soon', urgent: true };
+  }
+  return { text: formatDateRu(nextVisitDate), cls: 'ok', urgent: false };
+}
+
+function compressImage(file, maxSize = 720, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxSize || height > maxSize) {
+          if (width > height) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = reject;
+      img.src = e.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Data Loading
+async function loadAll() {
+  const [dogs, visits, customTags] = await Promise.all([
+    getAllDogs(),
+    getAllVisits(),
+    getSetting('customBehaviorTags', [])
+  ]);
+  state.dogs = dogs.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  state.visits = visits.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  state.customTags = Array.isArray(customTags) ? customTags : [];
+  renderAll();
+}
+
+function renderAll() {
+  updateHeader();
+  updateRemindersBadge();
+  renderDogsList();
+  renderRemindersTab();
+  renderStatsTab();
+  renderSettingsTab();
+  if (state.currentDossierDogId && !$('dossierModal').classList.contains('hidden')) {
+    renderDossier(state.currentDossierDogId);
+  }
+}
+
+function updateHeader() {
+  const titles = {
+    dogs: ['Питомцы', `${state.dogs.length} ${pluralize(state.dogs.length, 'карточка', 'карточки', 'карточек')}`],
+    reminders: ['Визиты и план', 'Напоминания о груминге'],
+    stats: ['Доход и статистика', 'Учёт процедур'],
+    settings: ['Резервная копия', 'Хранение данных на устройстве']
+  };
+  const [title, sub] = titles[state.activeTab] || titles.dogs;
+  $('headerTitle').textContent = title;
+  $('headerSubtitle').textContent = sub;
+}
+
+function pluralize(n, one, few, many) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+function updateRemindersBadge() {
+  const urgentCount = state.dogs.filter((d) => {
+    const b = getDueBadge(d.nextVisitDate);
+    return b && b.urgent;
+  }).length;
+  const badge = $('remindersBadge');
+  if (urgentCount > 0) {
+    badge.textContent = urgentCount;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+// Dogs List & Search
+function getFilteredDogs() {
+  return state.dogs.filter((dog) => {
+    if (state.activeFilter === 'attention') {
+      const hasWarn = (dog.behaviorTags || []).some((t) => {
+        const type = getTagType(t);
+        return type === 'danger' || type === 'warn';
+      });
+      if (!hasWarn && !dog.behaviorNotes) return false;
+    } else if (state.activeFilter === 'due') {
+      const b = getDueBadge(dog.nextVisitDate);
+      if (!b || !b.urgent) return false;
+    }
+
+    return matchesDogSearch(dog, state.searchQuery);
+  });
+}
+
+function renderDogsList() {
+  const list = $('dogsList');
+  const empty = $('dogsEmpty');
+  const filtered = getFilteredDogs();
+
+  if (state.dogs.length === 0) {
+    list.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  if (filtered.length === 0) {
+    list.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-emoji">🔍</div>
+        <h2 class="empty-title">Ничего не найдено</h2>
+        <p class="empty-text">Попробуйте изменить запрос или сбросить фильтр.</p>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((dog) => {
+      const due = getDueBadge(dog.nextVisitDate);
+      const tagsHtml = (dog.behaviorTags || [])
+        .slice(0, 4)
+        .map((t) => `<span class="tag tag-${getTagType(t)}">${escapeHtml(t)}</span>`)
+        .join('');
+      const extraTags = (dog.behaviorTags || []).length > 4 ? `<span class="tag">+${dog.behaviorTags.length - 4}</span>` : '';
+      const dogVisits = state.visits.filter((v) => v.dogId === dog.id);
+      const lastVisit = dogVisits[0];
+
+      return `
+        <article class="dog-card" data-dog-id="${dog.id}">
+          ${
+            dog.photo
+              ? `<img class="dog-avatar" src="${dog.photo}" alt="${escapeHtml(dog.name)}">`
+              : `<div class="dog-avatar" aria-hidden="true">🐕</div>`
+          }
+          <div class="dog-card-body">
+            <div class="dog-card-top">
+              <h3 class="dog-name">${escapeHtml(dog.name)}</h3>
+              ${due ? `<span class="due-pill ${due.cls}">${escapeHtml(due.text)}</span>` : ''}
+            </div>
+            <div class="dog-breed">${escapeHtml(dog.breed || 'Порода не указана')}${dog.weight ? ` • ${escapeHtml(dog.weight)} кг` : ''}</div>
+            ${
+              dog.ownerName || dog.ownerPhone
+                ? `<div class="dog-owner-line">👤 ${escapeHtml(dog.ownerName || '')} ${dog.ownerPhone ? `• ${escapeHtml(dog.ownerPhone)}` : ''}</div>`
+                : ''
+            }
+            ${
+              dogVisits.length
+                ? `<div class="dog-visit-summary">📅 Визитов: ${dogVisits.length} • последний ${formatDateRu(lastVisit.date)}</div>`
+                : ''
+            }
+            ${tagsHtml ? `<div class="tags-row">${tagsHtml}${extraTags}</div>` : ''}
+          </div>
+        </article>`;
+    })
+    .join('');
+
+  list.querySelectorAll('.dog-card').forEach((card) => {
+    card.addEventListener('click', () => openDossier(card.dataset.dogId));
+  });
+}
+
+// Dossier Detail Modal
+function openDossier(dogId) {
+  state.currentDossierDogId = dogId;
+  renderDossier(dogId);
+  $('dossierModal').classList.remove('hidden');
+}
+
+function renderDossier(dogId) {
+  const dog = state.dogs.find((d) => d.id === dogId);
+  if (!dog) {
+    $('dossierModal').classList.add('hidden');
+    return;
+  }
+
+  const dogVisits = state.visits.filter((v) => v.dogId === dogId);
+  const totalSpent = dogVisits.reduce((sum, v) => sum + Number(v.price || 0), 0);
+  const due = getDueBadge(dog.nextVisitDate);
+
+  const phoneDigits = normalizePhoneDigits(dog.ownerPhone);
+  const tgHandle = (dog.ownerMessenger || '').trim().replace(/^@/, '');
+
+  const tagsHtml = (dog.behaviorTags || []).length
+    ? dog.behaviorTags.map((t) => `<span class="tag tag-${getTagType(t)}">${escapeHtml(t)}</span>`).join('')
+    : '<span class="dog-breed">Теги не выбраны</span>';
+
+  const metaParts = [dog.breed, dog.age, dog.weight ? `${dog.weight} кг` : '', dog.gender].filter(Boolean);
+
+  $('dossierBody').innerHTML = `
+    <div class="dossier-hero">
+      ${
+        dog.photo
+          ? `<img id="dossierPhotoImg" class="dossier-photo" src="${dog.photo}" alt="${escapeHtml(dog.name)}">`
+          : `<div class="dossier-photo">🐕</div>`
+      }
+      <div>
+        <h2 class="dossier-title">${escapeHtml(dog.name)}</h2>
+        <div class="dossier-meta">${escapeHtml(metaParts.join(' • ') || 'Детали не указаны')}</div>
+        ${due ? `<span class="due-pill ${due.cls}">След. визит: ${escapeHtml(due.text)}</span>` : ''}
+      </div>
+    </div>
+
+    <div class="dossier-card">
+      <div class="dossier-card-title">
+        <span>Поведение и особенности</span>
+      </div>
+      <div class="tags-row">${tagsHtml}</div>
+      ${dog.behaviorNotes ? `<p class="info-text" style="margin-top:10px">${escapeHtml(dog.behaviorNotes)}</p>` : ''}
+    </div>
+
+    ${
+      dog.groomingPrefs
+        ? `<div class="dossier-card">
+            <div class="dossier-card-title"><span>Стрижка и косметика</span></div>
+            <p class="info-text">${escapeHtml(dog.groomingPrefs)}</p>
+          </div>`
+        : ''
+    }
+
+    <div class="dossier-card">
+      <div class="dossier-card-title"><span>Контакты хозяина</span></div>
+      <p class="info-text"><strong>${escapeHtml(dog.ownerName || 'Имя не указано')}</strong></p>
+      ${dog.ownerPhone ? `<p class="info-text" style="margin-top:4px">${escapeHtml(dog.ownerPhone)}</p>` : ''}
+      ${dog.ownerMessenger ? `<p class="info-text" style="margin-top:2px;color:var(--text-muted)">${escapeHtml(dog.ownerMessenger)}</p>` : ''}
+      <div class="contact-actions">
+        ${phoneDigits ? `<a class="contact-btn call" href="tel:+${phoneDigits}">📞 Позвонить</a>` : ''}
+        ${phoneDigits ? `<a class="contact-btn" href="https://wa.me/${phoneDigits}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
+        ${tgHandle ? `<a class="contact-btn" href="https://t.me/${encodeURIComponent(tgHandle)}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
+      </div>
+    </div>
+
+    <div class="dossier-card">
+      <div class="dossier-card-title">
+        <span>История визитов (${dogVisits.length}) • ${formatMoney(totalSpent)}</span>
+        <button id="addVisitFromDossierBtn" class="btn btn-primary btn-sm" type="button">+ Визит</button>
+      </div>
+      ${
+        dogVisits.length === 0
+          ? `<p class="dog-breed">Визитов пока нет. Нажмите «+ Визит», чтобы записать первый груминг.</p>`
+          : dogVisits
+              .map(
+                (v) => `
+              <div class="visit-item">
+                <div class="visit-top">
+                  <span>${formatDateRu(v.date)}</span>
+                  <div>
+                    <span class="visit-price">${v.price ? formatMoney(v.price) : '—'}</span>
+                    <button class="visit-edit" data-visit-id="${v.id}" type="button" title="Редактировать визит">✏️</button>
+                    <button class="visit-del" data-visit-id="${v.id}" type="button" title="Удалить визит">🗑</button>
+                  </div>
+                </div>
+                ${v.procedures && v.procedures.length ? `<div class="visit-procs">${escapeHtml(v.procedures.join(', '))}</div>` : ''}
+                ${v.notes ? `<div class="visit-notes">${escapeHtml(v.notes)}</div>` : ''}
+                ${
+                  v.photos && v.photos.length
+                    ? `<div class="visit-gallery">${v.photos
+                        .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-lightbox-src="${src}" alt="Фото визита ${idx + 1}">`)
+                        .join('')}</div>`
+                    : ''
+                }
+              </div>`
+              )
+              .join('')
+      }
+    </div>
+  `;
+
+  const photoImg = $('dossierPhotoImg');
+  if (photoImg) {
+    photoImg.addEventListener('click', () => {
+      $('lightboxImg').src = dog.photo;
+      $('photoLightbox').classList.remove('hidden');
+    });
+  }
+
+  $('dossierBody').querySelectorAll('.visit-gallery-img').forEach((img) => {
+    img.addEventListener('click', () => {
+      $('lightboxImg').src = img.dataset.lightboxSrc;
+      $('photoLightbox').classList.remove('hidden');
+    });
+  });
+
+  $('addVisitFromDossierBtn').addEventListener('click', () => openVisitForm(dog.id));
+
+  $('dossierBody').querySelectorAll('.visit-edit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const visit = state.visits.find((v) => v.id === btn.dataset.visitId);
+      if (visit) openVisitForm(dog.id, visit);
+    });
+  });
+
+  $('dossierBody').querySelectorAll('.visit-del').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Удалить этот визит из истории?')) return;
+      await deleteVisit(btn.dataset.visitId);
+      showToast('Визит удалён');
+      await loadAll();
+    });
+  });
+}
+
+// Add / Edit Dog Modal
+function renderBehaviorPicker() {
+  const allLabels = [
+    ...DEFAULT_BEHAVIOR_TAGS.map((t) => t.label),
+    ...state.customTags.filter((t) => !DEFAULT_BEHAVIOR_TAGS.some((d) => d.label === t))
+  ];
+  $('behaviorTagsPicker').innerHTML = allLabels
+    .map((label) => {
+      const selected = state.selectedTags.includes(label);
+      const type = getTagType(label);
+      return `<button type="button" class="pick-chip ${selected ? `selected type-${type}` : ''}" data-tag="${escapeHtml(label)}">${escapeHtml(label)}</button>`;
+    })
+    .join('');
+
+  $('behaviorTagsPicker').querySelectorAll('.pick-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const tag = chip.dataset.tag;
+      if (state.selectedTags.includes(tag)) {
+        state.selectedTags = state.selectedTags.filter((t) => t !== tag);
+      } else {
+        state.selectedTags.push(tag);
+      }
+      renderBehaviorPicker();
+    });
+  });
+}
+
+function updatePhotoPreview(photoData) {
+  state.draftPhoto = photoData || null;
+  if (photoData) {
+    $('dogPhotoPreview').src = photoData;
+    $('dogPhotoPreview').classList.remove('hidden');
+    $('photoPlaceholder').classList.add('hidden');
+    $('removePhotoBtn').classList.remove('hidden');
+  } else {
+    $('dogPhotoPreview').src = '';
+    $('dogPhotoPreview').classList.add('hidden');
+    $('photoPlaceholder').classList.remove('hidden');
+    $('removePhotoBtn').classList.add('hidden');
+  }
+}
+
+function openDogForm(dog = null) {
+  $('dogForm').reset();
+  $('dogIdInput').value = dog ? dog.id : '';
+  $('dogFormTitle').textContent = dog ? 'Редактировать досье' : 'Новый питомец';
+
+  $('dogNameInput').value = dog?.name || '';
+  $('dogBreedInput').value = dog?.breed || '';
+  $('dogWeightInput').value = dog?.weight || '';
+  $('dogAgeInput').value = dog?.age || '';
+  $('dogGenderInput').value = dog?.gender || '';
+  $('ownerNameInput').value = dog?.ownerName || '';
+  $('ownerPhoneInput').value = dog?.ownerPhone || '';
+  $('ownerMessengerInput').value = dog?.ownerMessenger || '';
+  $('behaviorNotesInput').value = dog?.behaviorNotes || '';
+  $('groomingPrefsInput').value = dog?.groomingPrefs || '';
+  $('visitIntervalInput').value = dog?.visitIntervalWeeks ?? '4';
+  $('nextVisitDateInput').value = dog?.nextVisitDate || '';
+
+  state.selectedTags = [...(dog?.behaviorTags || [])];
+  updatePhotoPreview(dog?.photo || null);
+  renderBehaviorPicker();
+
+  if (dog) {
+    $('deleteDogWrap').classList.remove('hidden');
+  } else {
+    $('deleteDogWrap').classList.add('hidden');
+  }
+
+  $('dogFormModal').classList.remove('hidden');
+}
+
+async function handleSaveDog() {
+  const name = $('dogNameInput').value.trim();
+  if (!name) {
+    showToast('Укажите кличку собаки');
+    $('dogNameInput').focus();
+    return;
+  }
+
+  const existingId = $('dogIdInput').value;
+  const existing = existingId ? state.dogs.find((d) => d.id === existingId) : null;
+  const now = new Date().toISOString();
+
+  const dog = {
+    id: existingId || uid('dog'),
+    name,
+    breed: $('dogBreedInput').value.trim(),
+    weight: $('dogWeightInput').value.trim(),
+    age: $('dogAgeInput').value.trim(),
+    gender: $('dogGenderInput').value,
+    photo: state.draftPhoto,
+    ownerName: $('ownerNameInput').value.trim(),
+    ownerPhone: $('ownerPhoneInput').value.trim(),
+    ownerMessenger: $('ownerMessengerInput').value.trim(),
+    behaviorTags: [...state.selectedTags],
+    behaviorNotes: $('behaviorNotesInput').value.trim(),
+    groomingPrefs: $('groomingPrefsInput').value.trim(),
+    visitIntervalWeeks: Number($('visitIntervalInput').value || 0),
+    nextVisitDate: $('nextVisitDateInput').value,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now
+  };
+
+  await saveDog(dog);
+  $('dogFormModal').classList.add('hidden');
+  showToast(existing ? 'Досье обновлено' : 'Питомец добавлен');
+  await loadAll();
+}
+
+// Add Visit Modal
+function renderProceduresPicker() {
+  $('proceduresPicker').innerHTML = DEFAULT_PROCEDURES.map((proc) => {
+    const selected = state.selectedProcedures.includes(proc);
+    return `<button type="button" class="pick-chip ${selected ? 'selected' : ''}" data-proc="${escapeHtml(proc)}">${escapeHtml(proc)}</button>`;
+  }).join('');
+
+  $('proceduresPicker').querySelectorAll('.pick-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const proc = chip.dataset.proc;
+      if (state.selectedProcedures.includes(proc)) {
+        state.selectedProcedures = state.selectedProcedures.filter((p) => p !== proc);
+      } else {
+        state.selectedProcedures.push(proc);
+      }
+      renderProceduresPicker();
+    });
+  });
+}
+
+function renderVisitPhotosGrid() {
+  const grid = $('visitPhotosGrid');
+  if (!state.draftVisitPhotos.length) {
+    grid.innerHTML = '';
+    return;
+  }
+  grid.innerHTML = state.draftVisitPhotos
+    .map(
+      (src, idx) => `
+      <div class="visit-photo-thumb">
+        <img src="${src}" alt="Фото ${idx + 1}">
+        <button type="button" class="visit-photo-remove" data-photo-idx="${idx}" aria-label="Удалить фото">✕</button>
+      </div>`
+    )
+    .join('');
+
+  grid.querySelectorAll('.visit-photo-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.photoIdx);
+      state.draftVisitPhotos.splice(idx, 1);
+      renderVisitPhotosGrid();
+    });
+  });
+}
+
+function openVisitForm(dogId, visit = null) {
+  $('visitForm').reset();
+  $('visitIdInput').value = visit ? visit.id : '';
+  $('visitDogIdInput').value = dogId;
+  $('visitFormTitle').textContent = visit ? 'Редактировать визит' : 'Новый визит';
+  $('visitDateInput').value = visit?.date || todayISO();
+  $('visitPriceInput').value = visit?.price || '';
+  $('visitNotesInput').value = visit?.notes || '';
+  $('updateNextVisitCheck').checked = !visit;
+
+  const procs = visit?.procedures || ['Комплекс'];
+  state.selectedProcedures = procs.filter((p) => DEFAULT_PROCEDURES.includes(p));
+  const customProcs = procs.filter((p) => !DEFAULT_PROCEDURES.includes(p));
+  $('visitCustomProcInput').value = customProcs.join(', ');
+
+  state.draftVisitPhotos = [...(visit?.photos || [])];
+  renderVisitPhotosGrid();
+  renderProceduresPicker();
+  $('visitFormModal').classList.remove('hidden');
+}
+
+async function handleSaveVisit() {
+  const visitId = $('visitIdInput').value;
+  const dogId = $('visitDogIdInput').value;
+  const date = $('visitDateInput').value;
+  if (!dogId || !date) {
+    showToast('Укажите дату визита');
+    return;
+  }
+
+  const customProc = $('visitCustomProcInput').value.trim();
+  const procedures = [...state.selectedProcedures];
+  if (customProc) {
+    customProc.split(',').map((s) => s.trim()).filter(Boolean).forEach((p) => procedures.push(p));
+  }
+
+  const existing = visitId ? state.visits.find((v) => v.id === visitId) : null;
+  const visit = {
+    id: visitId || uid('vis'),
+    dogId,
+    date,
+    price: Number($('visitPriceInput').value || 0),
+    procedures,
+    photos: [...state.draftVisitPhotos],
+    notes: $('visitNotesInput').value.trim(),
+    createdAt: existing?.createdAt || new Date().toISOString()
+  };
+
+  await saveVisit(visit);
+
+  const dog = state.dogs.find((d) => d.id === dogId);
+  if (dog) {
+    const updatedDog = { ...dog, updatedAt: new Date().toISOString() };
+    if ($('updateNextVisitCheck').checked && Number(dog.visitIntervalWeeks) > 0) {
+      updatedDog.nextVisitDate = addWeeksISO(date, dog.visitIntervalWeeks);
+    }
+    await saveDog(updatedDog);
+  }
+
+  $('visitFormModal').classList.add('hidden');
+  showToast(existing ? 'Визит обновлён' : 'Визит сохранён');
+  await loadAll();
+}
+
+// Reminders Tab
+function renderRemindersTab() {
+  const container = $('remindersContent');
+  const q = state.visitsSearchQuery.trim();
+  const matchingDogIds = new Set(
+    state.dogs.filter((d) => matchesDogSearch(d, q)).map((d) => d.id)
+  );
+
+  const dueDogs = state.dogs
+    .filter((d) => d.nextVisitDate && (!q || matchingDogIds.has(d.id)))
+    .map((d) => ({ dog: d, diff: diffDaysFromToday(d.nextVisitDate), badge: getDueBadge(d.nextVisitDate) }))
+    .sort((a, b) => a.diff - b.diff);
+
+  const overdue = dueDogs.filter((x) => x.diff <= 0);
+  const thisWeek = dueDogs.filter((x) => x.diff > 0 && x.diff <= 7);
+  const later = dueDogs.filter((x) => x.diff > 7);
+
+  const filteredVisits = state.visits.filter((v) => {
+    if (!q) return true;
+    if (matchingDogIds.has(v.dogId)) return true;
+    const text = [...(v.procedures || []), v.notes || '', formatDateRu(v.date)].join(' ').toLowerCase();
+    return text.includes(q.toLowerCase());
+  });
+
+  const renderGroup = (title, items) => {
+    if (items.length === 0) return '';
+    return `
+      <h3 class="section-heading">${title} (${items.length})</h3>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;">
+        ${items
+          .map(
+            ({ dog, badge }) => `
+          <article class="dog-card" data-dog-id="${dog.id}">
+            ${
+              dog.photo
+                ? `<img class="dog-avatar" src="${dog.photo}" alt="${escapeHtml(dog.name)}">`
+                : `<div class="dog-avatar">🐕</div>`
+            }
+            <div class="dog-card-body">
+              <div class="dog-card-top">
+                <h3 class="dog-name">${escapeHtml(dog.name)}</h3>
+                <span class="due-pill ${badge.cls}">${escapeHtml(badge.text)}</span>
+              </div>
+              <div class="dog-breed">${escapeHtml(dog.breed || 'Порода не указана')}</div>
+              <div class="dog-owner-line">👤 ${escapeHtml(dog.ownerName || 'Хозяин')} ${dog.ownerPhone ? `• ${escapeHtml(dog.ownerPhone)}` : ''}</div>
+            </div>
+          </article>`
+          )
+          .join('')}
+      </div>`;
+  };
+
+  if (dueDogs.length === 0 && filteredVisits.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-emoji">${q ? '🔍' : '📅'}</div>
+        <h2 class="empty-title">${q ? 'Визиты не найдены' : 'Пока нет напоминаний'}</h2>
+        <p class="empty-text">${q ? 'Попробуйте другую кличку или номер телефона.' : 'Укажите дату следующего визита в карточке питомца или запишите визит — здесь появится список тех, кого пора пригласить на груминг.'}</p>
+      </div>`;
+    return;
+  }
+
+  const recentVisitsHtml = filteredVisits.slice(0, q ? 50 : 15).map((v) => {
+    const dog = state.dogs.find((d) => d.id === v.dogId);
+    return `
+      <div class="visit-item" data-dog-id="${v.dogId}" style="cursor:pointer;">
+        <div class="visit-top">
+          <span>${escapeHtml(dog ? dog.name : 'Питомец')} • ${formatDateRu(v.date)}</span>
+          <span class="visit-price">${v.price ? formatMoney(v.price) : '—'}</span>
+        </div>
+        ${dog?.ownerPhone ? `<div class="visit-notes">👤 ${escapeHtml(dog.ownerName || '')} ${escapeHtml(dog.ownerPhone)}</div>` : ''}
+        ${v.procedures?.length ? `<div class="visit-procs">${escapeHtml(v.procedures.join(', '))}</div>` : ''}
+        ${v.notes ? `<div class="visit-notes">${escapeHtml(v.notes)}</div>` : ''}
+        ${
+          v.photos && v.photos.length
+            ? `<div class="visit-gallery">${v.photos
+                .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-lightbox-src="${src}" alt="Фото визита ${idx + 1}">`)
+                .join('')}</div>`
+            : ''
+        }
+      </div>`;
+  }).join('');
+
+  container.innerHTML = `
+    ${renderGroup('🔥 Пора пригласить / Просрочено', overdue)}
+    ${renderGroup('📆 На этой неделе', thisWeek)}
+    ${renderGroup('🗓 Запланировано позже', later)}
+    ${
+      filteredVisits.length
+        ? `<h3 class="section-heading">${q ? `Найденные визиты (${filteredVisits.length})` : 'История визитов'}</h3>
+           <div class="dossier-card">${recentVisitsHtml}</div>`
+        : ''
+    }
+  `;
+
+  container.querySelectorAll('.visit-gallery-img').forEach((img) => {
+    img.addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('lightboxImg').src = img.dataset.lightboxSrc;
+      $('photoLightbox').classList.remove('hidden');
+    });
+  });
+
+  container.querySelectorAll('[data-dog-id]').forEach((el) => {
+    el.addEventListener('click', () => openDossier(el.dataset.dogId));
+  });
+}
+
+// Stats Tab
+function renderStatsTab() {
+  const container = $('statsContent');
+  const currentMonth = todayISO().slice(0, 7);
+  const monthVisits = state.visits.filter((v) => (v.date || '').startsWith(currentMonth));
+  const monthRevenue = monthVisits.reduce((s, v) => s + Number(v.price || 0), 0);
+  const totalRevenue = state.visits.reduce((s, v) => s + Number(v.price || 0), 0);
+  const paidVisits = state.visits.filter((v) => Number(v.price) > 0);
+  const avgCheck = paidVisits.length ? Math.round(totalRevenue / paidVisits.length) : 0;
+
+  const procCounts = {};
+  for (const v of state.visits) {
+    for (const p of v.procedures || []) {
+      procCounts[p] = (procCounts[p] || 0) + 1;
+    }
+  }
+  const topProcs = Object.entries(procCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  container.innerHTML = `
+    <div class="stat-grid">
+      <div class="stat-box">
+        <div class="stat-val">${formatMoney(monthRevenue)}</div>
+        <div class="stat-label">Доход за этот месяц</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${monthVisits.length}</div>
+        <div class="stat-label">Визитов в этом месяце</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${formatMoney(avgCheck)}</div>
+        <div class="stat-label">Средний чек</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${formatMoney(totalRevenue)}</div>
+        <div class="stat-label">Всего за всё время</div>
+      </div>
+    </div>
+
+    <div class="dossier-card">
+      <div class="dossier-card-title"><span>Популярные процедуры</span></div>
+      ${
+        topProcs.length
+          ? topProcs
+              .map(
+                ([name, count]) => `
+              <div class="visit-item" style="display:flex;justify-content:space-between;">
+                <span>${escapeHtml(name)}</span>
+                <strong>${count}</strong>
+              </div>`
+              )
+              .join('')
+          : '<p class="dog-breed">Пока нет записанных визитов.</p>'
+      }
+    </div>
+  `;
+}
+
+// Settings / Backup Tab
+function renderSettingsTab() {
+  $('settingsContent').innerHTML = `
+    <div class="settings-card">
+      <h3>💾 Резервная копия (JSON)</h3>
+      <p>Все карточки, фото и визиты хранятся локально в памяти телефона. Рекомендуем периодически сохранять файл копии, чтобы не потерять базу при смене телефона или очистке браузера.</p>
+      <button id="exportBackupBtn" class="btn btn-primary" type="button">Скачать резервную копию</button>
+      <label for="importBackupInput" class="btn btn-secondary" style="cursor:pointer;">Загрузить из файла (восстановить)</label>
+      <input id="importBackupInput" type="file" accept="application/json,.json" class="hidden">
+    </div>
+
+    <div class="settings-card">
+      <h3>📱 Установка на телефон</h3>
+      <p><strong>iPhone (Safari):</strong> нажмите «Поделиться» (квадрат со стрелкой) → «На экран „Домой“».<br><strong>Android (Chrome):</strong> нажмите меню «⋮» → «Добавить на гл. экран» / «Установить приложение».</p>
+    </div>
+
+    <div class="settings-card">
+      <h3>🧪 Демо-данные и очистка</h3>
+      <p>Можно загрузить 3 тестовых досье для проверки интерфейса или полностью очистить базу.</p>
+      <button id="settingsDemoBtn" class="btn btn-secondary" type="button">Добавить 3 демо-питомца</button>
+      <button id="clearAllBtn" class="btn btn-danger-outline" type="button">Очистить всю базу</button>
+    </div>
+  `;
+
+  $('exportBackupBtn').addEventListener('click', async () => {
+    const data = await exportAllData();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `groom-dossier-backup-${todayISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Резервная копия скачана');
+  });
+
+  $('importBackupInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      const replace = confirm('Заменить текущую базу данными из файла?\n\nОК — заменить полностью\nОтмена — объединить (добавить к текущей)');
+      const res = await importAllData(json, replace);
+      showToast(`Загружено: ${res.dogsCount} пит., ${res.visitsCount} виз.`);
+      await loadAll();
+    } catch (err) {
+      alert(`Ошибка импорта: ${err.message}`);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('settingsDemoBtn').addEventListener('click', loadDemoData);
+  $('clearAllBtn').addEventListener('click', async () => {
+    if (!confirm('Точно удалить ВСЕ карточки собак и историю визитов? Это действие необратимо.')) return;
+    await clearAllData();
+    showToast('База очищена');
+    await loadAll();
+  });
+}
+
+async function loadDemoData() {
+  const today = todayISO();
+  const demoDogs = [
+    {
+      id: uid('dog'),
+      name: 'Арчи',
+      breed: 'Померанский шпиц',
+      weight: '3.2',
+      age: '3 года',
+      gender: 'Мальчик',
+      photo: null,
+      ownerName: 'Анна',
+      ownerPhone: '+7 916 555-12-34',
+      ownerMessenger: '@anna_spitz',
+      behaviorTags: ['Боится фена', 'Любит лакомства'],
+      behaviorNotes: 'Нервничает при сушке мордочки, лучше начинать с минимальной скорости фена и давать вкусняшку.',
+      groomingPrefs: 'Не стричь слишком коротко! Подравнять контуры ножницами, лапки «кошачьи».',
+      visitIntervalWeeks: 4,
+      nextVisitDate: addWeeksISO(today, -1),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    },
+    {
+      id: uid('dog'),
+      name: 'Луна',
+      breed: 'Мальтипу',
+      weight: '4.8',
+      age: '1.5 года',
+      gender: 'Девочка',
+      photo: null,
+      ownerName: 'Дмитрий',
+      ownerPhone: '+7 903 777-88-99',
+      ownerMessenger: '@dmitry_m',
+      behaviorTags: ['Спокойный', 'Любит лакомства'],
+      behaviorNotes: 'Идеально стоит на столе, но быстро образуются колтуны за ушами и в подмышках.',
+      groomingPrefs: 'Корпус 9мм, мордочка «мишка», бальзам с шёлком.',
+      visitIntervalWeeks: 6,
+      nextVisitDate: addWeeksISO(today, 0),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    },
+    {
+      id: uid('dog'),
+      name: 'Тайсон',
+      breed: 'Джек-рассел-терьер',
+      weight: '7.5',
+      age: '5 лет',
+      gender: 'Мальчик',
+      photo: null,
+      ownerName: 'Марина',
+      ownerPhone: '+7 926 111-22-33',
+      ownerMessenger: '',
+      behaviorTags: ['Кусается', 'Боится когтереза', 'Нужен намордник'],
+      behaviorNotes: 'При стрижке когтей обязательно надевать мягкий намордник. На передних лапах старая травма пальца — аккуратно!',
+      groomingPrefs: 'Экспресс-линька + гигиена + когти.',
+      visitIntervalWeeks: 8,
+      nextVisitDate: addWeeksISO(today, 3),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    }
+  ];
+
+  for (const d of demoDogs) {
+    await saveDog(d);
+    await saveVisit({
+      id: uid('vis'),
+      dogId: d.id,
+      date: addWeeksISO(today, -4),
+      price: d.name === 'Тайсон' ? 2200 : 3000,
+      procedures: d.name === 'Тайсон' ? ['Вычес / Экспресс-линька', 'Когти'] : ['Комплекс'],
+      notes: 'Прошлый визит прошёл по плану.',
+      createdAt: new Date().toISOString()
+    });
+  }
+  showToast('Загружены 3 демо-питомца');
+  await loadAll();
+}
+
+// Event Wiring
+function setupEvents() {
+  // Bottom Nav
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      state.activeTab = tab;
+      document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
+      updateHeader();
+    });
+  });
+
+  // Search (Dogs & Visits)
+  $('searchInput').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    $('clearSearchBtn').classList.toggle('hidden', !state.searchQuery);
+    renderDogsList();
+  });
+
+  $('clearSearchBtn').addEventListener('click', () => {
+    state.searchQuery = '';
+    $('searchInput').value = '';
+    $('clearSearchBtn').classList.add('hidden');
+    renderDogsList();
+  });
+
+  $('visitsSearchInput').addEventListener('input', (e) => {
+    state.visitsSearchQuery = e.target.value;
+    $('clearVisitsSearchBtn').classList.toggle('hidden', !state.visitsSearchQuery);
+    renderRemindersTab();
+  });
+
+  $('clearVisitsSearchBtn').addEventListener('click', () => {
+    state.visitsSearchQuery = '';
+    $('visitsSearchInput').value = '';
+    $('clearVisitsSearchBtn').classList.add('hidden');
+    renderRemindersTab();
+  });
+
+  // Filters
+  $('filterBar').querySelectorAll('.filter-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      state.activeFilter = chip.dataset.filter;
+      $('filterBar').querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      renderDogsList();
+    });
+  });
+
+  // Add buttons
+  $('headerAddBtn').addEventListener('click', () => openDogForm(null));
+  $('emptyAddBtn').addEventListener('click', () => openDogForm(null));
+  $('emptyDemoBtn').addEventListener('click', loadDemoData);
+
+  // Dossier Modal
+  $('dossierCloseBtn').addEventListener('click', () => {
+    $('dossierModal').classList.add('hidden');
+    state.currentDossierDogId = null;
+  });
+
+  $('dossierEditBtn').addEventListener('click', () => {
+    const dog = state.dogs.find((d) => d.id === state.currentDossierDogId);
+    if (dog) openDogForm(dog);
+  });
+
+  // Dog Form Modal
+  $('dogFormCloseBtn').addEventListener('click', () => $('dogFormModal').classList.add('hidden'));
+  $('dogFormSaveBtn').addEventListener('click', handleSaveDog);
+
+  $('dogPhotoInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImage(file);
+      updatePhotoPreview(compressed);
+    } catch {
+      showToast('Не удалось обработать фото');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('removePhotoBtn').addEventListener('click', () => updatePhotoPreview(null));
+
+  $('addCustomTagBtn').addEventListener('click', async () => {
+    const val = $('customTagInput').value.trim();
+    if (!val) return;
+    if (!state.customTags.includes(val) && !DEFAULT_BEHAVIOR_TAGS.some((t) => t.label === val)) {
+      state.customTags.push(val);
+      await setSetting('customBehaviorTags', state.customTags);
+    }
+    if (!state.selectedTags.includes(val)) {
+      state.selectedTags.push(val);
+    }
+    $('customTagInput').value = '';
+    renderBehaviorPicker();
+  });
+
+  $('visitIntervalInput').addEventListener('change', () => {
+    const weeks = Number($('visitIntervalInput').value);
+    if (weeks > 0 && !$('nextVisitDateInput').value) {
+      $('nextVisitDateInput').value = addWeeksISO(todayISO(), weeks);
+    }
+  });
+
+  $('deleteDogBtn').addEventListener('click', async () => {
+    const id = $('dogIdInput').value;
+    if (!id) return;
+    if (!confirm('Удалить карточку этого питомца и всю его историю визитов?')) return;
+    await deleteDogAndVisits(id);
+    $('dogFormModal').classList.add('hidden');
+    $('dossierModal').classList.add('hidden');
+    showToast('Карточка удалена');
+    await loadAll();
+  });
+
+  // Visit Form Modal
+  $('visitFormCloseBtn').addEventListener('click', () => $('visitFormModal').classList.add('hidden'));
+  $('visitFormSaveBtn').addEventListener('click', handleSaveVisit);
+
+  $('visitPhotosInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const maxPhotos = 6;
+    const remaining = maxPhotos - state.draftVisitPhotos.length;
+    if (remaining <= 0) {
+      showToast(`Максимум ${maxPhotos} фото на визит`);
+      e.target.value = '';
+      return;
+    }
+    const toProcess = files.slice(0, remaining);
+    try {
+      for (const file of toProcess) {
+        const compressed = await compressImage(file);
+        state.draftVisitPhotos.push(compressed);
+      }
+      renderVisitPhotosGrid();
+      if (files.length > remaining) {
+        showToast(`Добавлено ${remaining} фото (лимит ${maxPhotos})`);
+      }
+    } catch {
+      showToast('Не удалось обработать фото');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // Lightbox
+  $('lightboxCloseBtn').addEventListener('click', () => $('photoLightbox').classList.add('hidden'));
+  $('photoLightbox').addEventListener('click', (e) => {
+    if (e.target === $('photoLightbox')) $('photoLightbox').classList.add('hidden');
+  });
+}
+
+// Register Service Worker
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+setupEvents();
+loadAll();

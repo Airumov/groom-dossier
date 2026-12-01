@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#E07A5F">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ГрумДосье">
+  <title>ГрумДосье — База питомцев</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-row">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">🐾</span>
+          <div>
+            <h1 id="headerTitle" class="header-title">Питомцы</h1>
+            <p id="headerSubtitle" class="header-subtitle">0 карточек</p>
+          </div>
+        </div>
+        <button id="headerAddBtn" class="btn-icon-primary" type="button" aria-label="Добавить питомца">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Views -->
+    <main class="app-main">
+      <!-- TAB 1: DOGS -->
+      <section id="view-dogs" class="tab-view active" aria-label="Список питомцев">
+        <div class="search-sticky">
+          <div class="search-box">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="searchInput"
+              type="search"
+              placeholder="Кличка, порода, хозяин, телефон, тег..."
+              autocomplete="off"
+            >
+            <button id="clearSearchBtn" class="clear-search hidden" type="button" aria-label="Очистить поиск">✕</button>
+          </div>
+
+          <div class="filter-bar" id="filterBar">
+            <button class="filter-chip active" data-filter="all" type="button">Все</button>
+            <button class="filter-chip" data-filter="attention" type="button">⚠️ С особенностями</button>
+            <button class="filter-chip" data-filter="due" type="button">⏰ Пора на груминг</button>
+          </div>
+        </div>
+
+        <div id="dogsList" class="cards-list"></div>
+
+        <div id="dogsEmpty" class="empty-state hidden">
+          <div class="empty-emoji">🐶</div>
+          <h2 class="empty-title">База пока пуста</h2>
+          <p class="empty-text">Добавьте первого питомца или загрузите тестовые карточки, чтобы посмотреть, как всё устроено.</p>
+          <div class="empty-actions">
+            <button id="emptyAddBtn" class="btn btn-primary" type="button">+ Добавить питомца</button>
+            <button id="emptyDemoBtn" class="btn btn-secondary" type="button">Загрузить пример (3 собаки)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: REMINDERS & VISITS -->
+      <section id="view-reminders" class="tab-view" aria-label="Напоминания и визиты">
+        <div class="search-sticky">
+          <div class="search-box">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="visitsSearchInput"
+              type="search"
+              placeholder="Поиск визитов по кличке или телефону..."
+              autocomplete="off"
+            >
+            <button id="clearVisitsSearchBtn" class="clear-search hidden" type="button" aria-label="Очистить поиск">✕</button>
+          </div>
+        </div>
+        <div id="remindersContent" class="section-pad"></div>
+      </section>
+
+      <!-- TAB 3: FINANCE / STATS -->
+      <section id="view-stats" class="tab-view" aria-label="Статистика и доход">
+        <div id="statsContent" class="section-pad"></div>
+      </section>
+
+      <!-- TAB 4: SETTINGS & BACKUP -->
+      <section id="view-settings" class="tab-view" aria-label="Настройки и резервная копия">
+        <div id="settingsContent" class="section-pad"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Основная навигация">
+      <button class="nav-item active" data-tab="dogs" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 5.172C10 3.782 8.423 2.679 6.5 3c-2.823.47-4.113 6.006-4 7 .08.703 1.725 1.722 3.656 1 1.261-.472 1.96-1.45 2.344-2.5"></path>
+          <path d="M14.267 5.172c0-1.39 1.577-2.493 3.5-2.172 2.823.47 4.113 6.006 4 7-.08.703-1.725 1.722-3.656 1-1.261-.472-1.855-1.45-2.239-2.5"></path>
+          <path d="M8 14v.5"></path><path d="M16 14v.5"></path>
+          <path d="M11.25 16.25h1.5L12 17l-.75-.75Z"></path>
+          <path d="M4.42 11.247A13.152 13.152 0 0 0 4 14.556C4 18.728 7.582 21 12 21s8-2.272 8-6.444c0-1.061-.162-2.2-.493-3.309m-9.243-6.082A8.801 8.801 0 0 1 12 5c.78 0 1.5.108 2.161.306"></path>
+        </svg>
+        <span>Питомцы</span>
+      </button>
+      <button class="nav-item" data-tab="reminders" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+        <span>Визиты</span>
+        <span id="remindersBadge" class="nav-badge hidden">0</span>
+      </button>
+      <button class="nav-item" data-tab="stats" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="20" x2="12" y2="10"></line>
+          <line x1="18" y1="20" x2="18" y2="4"></line>
+          <line x1="6" y1="20" x2="6" y2="16"></line>
+        </svg>
+        <span>Доход</span>
+      </button>
+      <button class="nav-item" data-tab="settings" type="button">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>Бэкап</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL: DOG DOSSIER DETAIL -->
+  <div id="dossierModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet full-sheet">
+      <div class="sheet-header">
+        <button id="dossierCloseBtn" class="btn-icon-ghost" type="button" aria-label="Назад">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+        <span class="sheet-title">Досье питомца</span>
+        <button id="dossierEditBtn" class="btn-text" type="button">Изменить</button>
+      </div>
+      <div id="dossierBody" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD / EDIT DOG -->
+  <div id="dogFormModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet full-sheet">
+      <div class="sheet-header">
+        <button id="dogFormCloseBtn" class="btn-icon-ghost" type="button" aria-label="Закрыть">✕</button>
+        <span id="dogFormTitle" class="sheet-title">Новый питомец</span>
+        <button id="dogFormSaveBtn" class="btn-text-primary" type="button">Сохранить</button>
+      </div>
+      <form id="dogForm" class="sheet-body form-stack">
+        <input type="hidden" id="dogIdInput">
+
+        <!-- Photo Picker -->
+        <div class="photo-upload-area">
+          <label for="dogPhotoInput" class="photo-picker" id="photoPickerLabel">
+            <img id="dogPhotoPreview" class="hidden" alt="Фото собаки">
+            <div id="photoPlaceholder" class="photo-placeholder">
+              <span class="photo-icon">📷</span>
+              <span>Добавить фото</span>
+            </div>
+          </label>
+          <input id="dogPhotoInput" type="file" accept="image/*" class="hidden">
+          <button id="removePhotoBtn" type="button" class="btn-link-danger hidden">Удалить фото</button>
+        </div>
+
+        <div class="form-group">
+          <label for="dogNameInput">Кличка *</label>
+          <input id="dogNameInput" type="text" required placeholder="Например: Арчи">
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="dogBreedInput">Порода</label>
+            <input id="dogBreedInput" type="text" list="breedsDatalist" placeholder="Шпиц, Пудель...">
+            <datalist id="breedsDatalist">
+              <option value="Померанский шпиц">
+              <option value="Той-пудель">
+              <option value="Мальтипу">
+              <option value="Йоркширский терьер">
+              <option value="Мальтезе">
+              <option value="Вельш-корги">
+              <option value="Бишон фризе">
+              <option value="Ши-тцу">
+              <option value="Джек-рассел-терьер">
+              <option value="Французский бульдог">
+              <option value="Кокер-спаниель">
+              <option value="Золотистый ретривер">
+              <option value="Самоед">
+              <option value="Метис">
+            </datalist>
+          </div>
+          <div class="form-group">
+            <label for="dogWeightInput">Вес (кг)</label>
+            <input id="dogWeightInput" type="number" step="0.1" min="0" placeholder="4.5">
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="dogAgeInput">Возраст</label>
+            <input id="dogAgeInput" type="text" placeholder="2 года">
+          </div>
+          <div class="form-group">
+            <label for="dogGenderInput">Пол</label>
+            <select id="dogGenderInput">
+              <option value="">Не указан</option>
+              <option value="Мальчик">Мальчик</option>
+              <option value="Девочка">Девочка</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-divider">Контакты хозяина</div>
+
+        <div class="form-group">
+          <label for="ownerNameInput">Имя хозяина</label>
+          <input id="ownerNameInput" type="text" placeholder="Елена">
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="ownerPhoneInput">Телефон</label>
+            <input id="ownerPhoneInput" type="tel" placeholder="+7 999 123-45-67">
+          </div>
+          <div class="form-group">
+            <label for="ownerMessengerInput">Telegram / Ник</label>
+            <input id="ownerMessengerInput" type="text" placeholder="@elena_pets">
+          </div>
+        </div>
+
+        <div class="form-divider">Поведение и особенности</div>
+
+        <div class="form-group">
+          <label>Теги поведения</label>
+          <div id="behaviorTagsPicker" class="tags-picker"></div>
+          <div class="custom-tag-row">
+            <input id="customTagInput" type="text" placeholder="Свой тег (например: Боится ножниц)">
+            <button id="addCustomTagBtn" type="button" class="btn btn-secondary btn-sm">+ Тег</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="behaviorNotesInput">Особенности поведения и здоровья</label>
+          <textarea id="behaviorNotesInput" rows="3" placeholder="Аллергия, папилломы на спине, как лучше фиксировать, любит вкусняшки..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="groomingPrefsInput">Предпочтения по стрижке / косметике</label>
+          <textarea id="groomingPrefsInput" rows="2" placeholder="Насадка 6мм, мордочка круглая, шампунь гипоаллергенный..."></textarea>
+        </div>
+
+        <div class="form-divider">Напоминание о визите</div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="visitIntervalInput">Интервал (недель)</label>
+            <select id="visitIntervalInput">
+              <option value="0">Без авто-напоминания</option>
+              <option value="2">Каждые 2 недели</option>
+              <option value="3">Каждые 3 недели</option>
+              <option value="4" selected>Раз в месяц (4 нед.)</option>
+              <option value="6">Раз в 6 недель</option>
+              <option value="8">Раз в 2 месяца (8 нед.)</option>
+              <option value="12">Раз в 3 месяца (12 нед.)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="nextVisitDateInput">Следующий визит</label>
+            <input id="nextVisitDateInput" type="date">
+          </div>
+        </div>
+
+        <div id="deleteDogWrap" class="delete-wrap hidden">
+          <button id="deleteDogBtn" type="button" class="btn btn-danger-outline">Удалить карточку питомца</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD / EDIT VISIT -->
+  <div id="visitFormModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet bottom-sheet">
+      <div class="sheet-header">
+        <button id="visitFormCloseBtn" class="btn-icon-ghost" type="button" aria-label="Закрыть">✕</button>
+        <span id="visitFormTitle" class="sheet-title">Новый визит</span>
+        <button id="visitFormSaveBtn" class="btn-text-primary" type="button">Сохранить</button>
+      </div>
+      <form id="visitForm" class="sheet-body form-stack">
+        <input type="hidden" id="visitIdInput">
+        <input type="hidden" id="visitDogIdInput">
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="visitDateInput">Дата *</label>
+            <input id="visitDateInput" type="date" required>
+          </div>
+          <div class="form-group">
+            <label for="visitPriceInput">Стоимость (₽)</label>
+            <input id="visitPriceInput" type="number" min="0" step="50" placeholder="2500">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Процедуры</label>
+          <div id="proceduresPicker" class="tags-picker"></div>
+          <input id="visitCustomProcInput" type="text" placeholder="Другая процедура или уточнение...">
+        </div>
+
+        <div class="form-group">
+          <label>Фотографии визита (до / после, можно выбрать 2–3 и больше)</label>
+          <div id="visitPhotosGrid" class="visit-photos-grid"></div>
+          <label for="visitPhotosInput" class="btn btn-secondary btn-sm" style="align-self:flex-start;cursor:pointer;">
+            📷 Добавить фото (можно несколько)
+          </label>
+          <input id="visitPhotosInput" type="file" accept="image/*" multiple class="hidden">
+        </div>
+
+        <div class="form-group">
+          <label for="visitNotesInput">Заметки о визите</label>
+          <textarea id="visitNotesInput" rows="2" placeholder="Были колтуны за ушами, вёл себя спокойно..."></textarea>
+        </div>
+
+        <div class="form-group checkbox-row">
+          <input id="updateNextVisitCheck" type="checkbox" checked>
+          <label for="updateNextVisitCheck">Автоматически сдвинуть дату следующего визита</label>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PHOTO FULLSCREEN -->
+  <div id="photoLightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <button id="lightboxCloseBtn" class="lightbox-close" type="button" aria-label="Закрыть фото">✕</button>
+    <img id="lightboxImg" src="" alt="Фото питомца">
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
