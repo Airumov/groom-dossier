@@ -438,7 +438,7 @@ function renderDossier(dogId) {
                 ${
                   v.photos && v.photos.length
                     ? `<div class="visit-gallery">${v.photos
-                        .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-lightbox-src="${src}" alt="Фото визита ${idx + 1}">`)
+                        .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-visit-id="${v.id}" data-photo-idx="${idx}" alt="Фото визита ${idx + 1}">`)
                         .join('')}</div>`
                     : ''
                 }
@@ -452,15 +452,17 @@ function renderDossier(dogId) {
   const photoImg = $('dossierPhotoImg');
   if (photoImg) {
     photoImg.addEventListener('click', () => {
-      $('lightboxImg').src = dog.photo;
-      $('photoLightbox').classList.remove('hidden');
+      openLightbox([dog.photo], 0);
     });
   }
 
   $('dossierBody').querySelectorAll('.visit-gallery-img').forEach((img) => {
     img.addEventListener('click', () => {
-      $('lightboxImg').src = img.dataset.lightboxSrc;
-      $('photoLightbox').classList.remove('hidden');
+      const visit = dogVisits.find((v) => v.id === img.dataset.visitId);
+      const idx = Number(img.dataset.photoIdx || 0);
+      if (visit?.photos?.length) {
+        openLightbox(visit.photos, idx);
+      }
     });
   });
 
@@ -779,7 +781,7 @@ function renderRemindersTab() {
         ${
           v.photos && v.photos.length
             ? `<div class="visit-gallery">${v.photos
-                .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-lightbox-src="${src}" alt="Фото визита ${idx + 1}">`)
+                .map((src, idx) => `<img class="visit-gallery-img" src="${src}" data-visit-id="${v.id}" data-photo-idx="${idx}" alt="Фото визита ${idx + 1}">`)
                 .join('')}</div>`
             : ''
         }
@@ -801,8 +803,11 @@ function renderRemindersTab() {
   container.querySelectorAll('.visit-gallery-img').forEach((img) => {
     img.addEventListener('click', (e) => {
       e.stopPropagation();
-      $('lightboxImg').src = img.dataset.lightboxSrc;
-      $('photoLightbox').classList.remove('hidden');
+      const visit = filteredVisits.find((v) => v.id === img.dataset.visitId);
+      const idx = Number(img.dataset.photoIdx || 0);
+      if (visit?.photos?.length) {
+        openLightbox(visit.photos, idx);
+      }
     });
   });
 
@@ -1154,20 +1159,226 @@ function setupEvents() {
       e.target.value = '';
     }
   });
+}
 
-  // Lightbox
-  $('lightboxCloseBtn').addEventListener('click', () => $('photoLightbox').classList.add('hidden'));
-  $('photoLightbox').addEventListener('click', (e) => {
-    if (e.target === $('photoLightbox')) $('photoLightbox').classList.add('hidden');
+// Lightbox Gallery (Swipe & Zoom)
+const lightboxState = {
+  photos: [],
+  index: 0,
+  scale: 1,
+  tx: 0,
+  ty: 0,
+  startDist: 0,
+  startScale: 1,
+  startX: 0,
+  startY: 0,
+  lastTx: 0,
+  lastTy: 0,
+  swipeStartX: 0,
+  swipeDx: 0,
+  isSwiping: false,
+  lastTapTime: 0
+};
+
+function applyLightboxTransform(instant = false) {
+  const img = $('lightboxImg');
+  img.classList.toggle('no-transition', instant);
+  const { scale, tx, ty } = lightboxState;
+  const swipeOffset = scale === 1 && lightboxState.isSwiping ? lightboxState.swipeDx : 0;
+  img.style.transform = `translate3d(${tx + swipeOffset}px, ${ty}px, 0) scale(${scale})`;
+  $('lightboxZoomResetBtn').textContent = `${Math.round(scale * 100)}%`;
+}
+
+function resetLightboxZoom() {
+  lightboxState.scale = 1;
+  lightboxState.tx = 0;
+  lightboxState.ty = 0;
+  lightboxState.swipeDx = 0;
+  lightboxState.isSwiping = false;
+  applyLightboxTransform(false);
+}
+
+function setLightboxZoom(nextScale) {
+  lightboxState.scale = Math.min(4, Math.max(1, nextScale));
+  if (lightboxState.scale === 1) {
+    lightboxState.tx = 0;
+    lightboxState.ty = 0;
+  }
+  applyLightboxTransform(false);
+}
+
+function renderLightboxSlide() {
+  const { photos, index } = lightboxState;
+  if (!photos.length) return;
+  $('lightboxImg').src = photos[index];
+  $('lightboxCounter').textContent = `${index + 1} / ${photos.length}`;
+  const multi = photos.length > 1;
+  $('lightboxPrevBtn').classList.toggle('hidden', !multi);
+  $('lightboxNextBtn').classList.toggle('hidden', !multi);
+  $('lightboxDots').innerHTML = multi
+    ? photos
+        .map(
+          (_, i) =>
+            `<button type="button" class="lightbox-dot ${i === index ? 'active' : ''}" data-dot-idx="${i}" aria-label="Фото ${i + 1}"></button>`
+        )
+        .join('')
+    : '';
+  $('lightboxDots').querySelectorAll('.lightbox-dot').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      lightboxState.index = Number(dot.dataset.dotIdx);
+      resetLightboxZoom();
+      renderLightboxSlide();
+    });
   });
 }
 
-// Register Service Worker
+function stepLightbox(delta) {
+  const len = lightboxState.photos.length;
+  if (len <= 1) return;
+  lightboxState.index = (lightboxState.index + delta + len) % len;
+  resetLightboxZoom();
+  renderLightboxSlide();
+}
+
+function openLightbox(photos, startIndex = 0) {
+  lightboxState.photos = Array.isArray(photos) ? photos.filter(Boolean) : [];
+  if (!lightboxState.photos.length) return;
+  lightboxState.index = Math.max(0, Math.min(startIndex, lightboxState.photos.length - 1));
+  resetLightboxZoom();
+  renderLightboxSlide();
+  $('photoLightbox').classList.remove('hidden');
+}
+
+function closeLightbox() {
+  $('photoLightbox').classList.add('hidden');
+  resetLightboxZoom();
+}
+
+function setupLightboxEvents() {
+  $('lightboxCloseBtn').addEventListener('click', closeLightbox);
+  $('lightboxPrevBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    stepLightbox(-1);
+  });
+  $('lightboxNextBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    stepLightbox(1);
+  });
+  $('lightboxZoomInBtn').addEventListener('click', () => setLightboxZoom(lightboxState.scale + 0.5));
+  $('lightboxZoomOutBtn').addEventListener('click', () => setLightboxZoom(lightboxState.scale - 0.5));
+  $('lightboxZoomResetBtn').addEventListener('click', resetLightboxZoom);
+
+  const stage = $('lightboxStage');
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+    setLightboxZoom(lightboxState.scale + delta);
+  }, { passive: false });
+
+  stage.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      lightboxState.isSwiping = false;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      lightboxState.startDist = Math.hypot(dx, dy);
+      lightboxState.startScale = lightboxState.scale;
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lightboxState.lastTapTime < 280) {
+        // Double-tap to toggle zoom
+        setLightboxZoom(lightboxState.scale > 1.1 ? 1 : 2.5);
+        lightboxState.lastTapTime = 0;
+        return;
+      }
+      lightboxState.lastTapTime = now;
+
+      if (lightboxState.scale > 1) {
+        lightboxState.startX = e.touches[0].clientX;
+        lightboxState.startY = e.touches[0].clientY;
+        lightboxState.lastTx = lightboxState.tx;
+        lightboxState.lastTy = lightboxState.ty;
+      } else {
+        lightboxState.swipeStartX = e.touches[0].clientX;
+        lightboxState.swipeDx = 0;
+        lightboxState.isSwiping = true;
+      }
+    }
+  }, { passive: true });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && lightboxState.startDist > 0) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      lightboxState.scale = Math.min(4, Math.max(1, lightboxState.startScale * (dist / lightboxState.startDist)));
+      if (lightboxState.scale === 1) {
+        lightboxState.tx = 0;
+        lightboxState.ty = 0;
+      }
+      applyLightboxTransform(true);
+    } else if (e.touches.length === 1) {
+      if (lightboxState.scale > 1) {
+        e.preventDefault();
+        lightboxState.tx = lightboxState.lastTx + (e.touches[0].clientX - lightboxState.startX);
+        lightboxState.ty = lightboxState.lastTy + (e.touches[0].clientY - lightboxState.startY);
+        applyLightboxTransform(true);
+      } else if (lightboxState.isSwiping) {
+        lightboxState.swipeDx = e.touches[0].clientX - lightboxState.swipeStartX;
+        applyLightboxTransform(true);
+      }
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) {
+      lightboxState.startDist = 0;
+    }
+    if (lightboxState.isSwiping && e.touches.length === 0) {
+      const dx = lightboxState.swipeDx;
+      lightboxState.isSwiping = false;
+      lightboxState.swipeDx = 0;
+      if (Math.abs(dx) > 45 && lightboxState.photos.length > 1) {
+        stepLightbox(dx < 0 ? 1 : -1);
+      } else {
+        applyLightboxTransform(false);
+      }
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ($('photoLightbox').classList.contains('hidden')) return;
+    if (e.key === 'Escape') closeLightbox();
+    else if (e.key === 'ArrowLeft') stepLightbox(-1);
+    else if (e.key === 'ArrowRight') stepLightbox(1);
+  });
+}
+
+// Register Service Worker with automatic update & IndexedDB preservation
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
   });
 }
 
+setupLightboxEvents();
 setupEvents();
 loadAll();

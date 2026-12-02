@@ -1004,36 +1004,141 @@ html, body {
   color: var(--text-muted);
 }
 
-/* Lightbox */
+/* Lightbox Gallery (Swipe & Zoom) */
 .lightbox {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(0, 0, 0, 0.92);
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  background: rgba(10, 10, 10, 0.96);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.lightbox img {
-  max-width: 100%;
-  max-height: 88dvh;
-  border-radius: 12px;
-  object-fit: contain;
+.lightbox-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(12px + var(--safe-top)) 14px 10px;
+  z-index: 82;
+}
+
+.lightbox-counter {
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.lightbox-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lightbox-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 18px;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.lightbox-zoom-label {
+  font-size: 0.82rem;
+  min-width: 54px;
 }
 
 .lightbox-close {
-  position: absolute;
-  top: calc(16px + var(--safe-top));
-  right: 16px;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: none;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.22);
   color: #fff;
-  font-size: 1.2rem;
+  font-size: 1.15rem;
   cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.lightbox-stage {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+  padding: 8px;
+}
+
+.lightbox-stage img {
+  max-width: 100%;
+  max-height: 78dvh;
+  border-radius: 10px;
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform 0.08s ease-out;
+  will-change: transform;
+}
+
+.lightbox-stage img.no-transition {
+  transition: none;
+}
+
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 82;
+  width: 42px;
+  height: 54px;
+  border-radius: 14px;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 1.8rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.lightbox-prev {
+  left: 10px;
+}
+
+.lightbox-next {
+  right: 10px;
+}
+
+.lightbox-dots {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 16px calc(18px + var(--safe-bottom));
+  z-index: 82;
+}
+
+.lightbox-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.lightbox-dot.active {
+  background: #fff;
+  transform: scale(1.25);
 }
 
 /* Toast */

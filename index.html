@@ -348,10 +348,23 @@
     </div>
   </div>
 
-  <!-- MODAL: PHOTO FULLSCREEN -->
+  <!-- MODAL: PHOTO FULLSCREEN GALLERY (SWIPE & ZOOM) -->
   <div id="photoLightbox" class="lightbox hidden" role="dialog" aria-modal="true">
-    <button id="lightboxCloseBtn" class="lightbox-close" type="button" aria-label="Закрыть фото">✕</button>
-    <img id="lightboxImg" src="" alt="Фото питомца">
+    <div class="lightbox-topbar">
+      <span id="lightboxCounter" class="lightbox-counter">1 / 1</span>
+      <div class="lightbox-zoom-controls">
+        <button id="lightboxZoomOutBtn" class="lightbox-btn" type="button" aria-label="Уменьшить">−</button>
+        <button id="lightboxZoomResetBtn" class="lightbox-btn lightbox-zoom-label" type="button" aria-label="Сбросить масштаб">100%</button>
+        <button id="lightboxZoomInBtn" class="lightbox-btn" type="button" aria-label="Увеличить">+</button>
+        <button id="lightboxCloseBtn" class="lightbox-close" type="button" aria-label="Закрыть фото">✕</button>
+      </div>
+    </div>
+    <div id="lightboxStage" class="lightbox-stage">
+      <button id="lightboxPrevBtn" class="lightbox-nav lightbox-prev hidden" type="button" aria-label="Предыдущее фото">‹</button>
+      <img id="lightboxImg" src="" alt="Фото питомца" draggable="false">
+      <button id="lightboxNextBtn" class="lightbox-nav lightbox-next hidden" type="button" aria-label="Следующее фото">›</button>
+    </div>
+    <div id="lightboxDots" class="lightbox-dots"></div>
   </div>
 
   <!-- TOAST -->

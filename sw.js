@@ -1,4 +1,4 @@
-const CACHE_NAME = 'groom-dossier-v3';
+const CACHE_NAME = 'groom-dossier-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,15 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((url) =>
+          fetch(url, { cache: 'no-store' })
+            .then((res) => (res.ok ? cache.put(url, res) : null))
+            .catch(() => cache.add(url).catch(() => {}))
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -27,12 +35,15 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first strategy so updates are picked up immediately when online,
-// while still working offline from cache.
+// Network-first with no-store so GitHub Pages updates are pulled automatically
+// without ever touching IndexedDB (dogs, visits, photos).
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();
