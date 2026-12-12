@@ -546,7 +546,8 @@ function renderBehaviorPicker() {
     .map((label) => {
       const selected = state.selectedTags.includes(label);
       const type = getTagType(label);
-      return `<button type="button" class="pick-chip ${selected ? `selected type-${type}` : ''}" data-tag="${escapeHtml(label)}">${escapeHtml(label)}</button>`;
+      const isCustom = !DEFAULT_BEHAVIOR_TAGS.some((t) => t.label === label);
+      return `<span class="chip-wrap"><button type="button" class="pick-chip ${selected ? `selected type-${type}` : ''}" data-tag="${escapeHtml(label)}">${escapeHtml(label)}</button>${isCustom ? `<button type="button" class="chip-delete-btn" data-delete-tag="${escapeHtml(label)}" title="Удалить тег" aria-label="Удалить тег ${escapeHtml(label)}">×</button>` : ''}</span>`;
     })
     .join('');
 
@@ -559,6 +560,22 @@ function renderBehaviorPicker() {
         state.selectedTags.push(tag);
       }
       renderBehaviorPicker();
+    });
+  });
+
+  // Удаление кастомного тега из списка пресетов. Карточки собак не переписываем:
+  // если тег уже использован, он остаётся в записях и продолжает отображаться.
+  $('behaviorTagsPicker').querySelectorAll('.chip-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const tag = btn.dataset.deleteTag;
+      if (DEFAULT_BEHAVIOR_TAGS.some((t) => t.label === tag)) return;
+      if (!confirm(`Удалить тег «${tag}» из списка пресетов?\n\nНа карточках собак тег останется, если он уже использован.`)) return;
+      state.customTags = state.customTags.filter((t) => t !== tag);
+      state.selectedTags = state.selectedTags.filter((t) => t !== tag);
+      await setSetting('customBehaviorTags', state.customTags);
+      renderBehaviorPicker();
+      showToast('Тег удалён');
     });
   });
 }
@@ -1332,9 +1349,27 @@ const lightboxState = {
   lastTapTime: 0
 };
 
+// Держим изображение в рамках вьюпорта: панорамирование ограничено краями фото,
+// при scale <= 1 сдвиги гарантированно сбрасываются в центр (без «чёрного» фона).
+function clampLightboxPan() {
+  const img = $('lightboxImg');
+  const stage = $('lightboxStage');
+  if (!img || !stage) return;
+  if (lightboxState.scale <= 1) {
+    lightboxState.tx = 0;
+    lightboxState.ty = 0;
+    return;
+  }
+  const maxTx = Math.max(0, (img.offsetWidth * lightboxState.scale - stage.clientWidth) / 2);
+  const maxTy = Math.max(0, (img.offsetHeight * lightboxState.scale - stage.clientHeight) / 2);
+  lightboxState.tx = Math.min(maxTx, Math.max(-maxTx, lightboxState.tx));
+  lightboxState.ty = Math.min(maxTy, Math.max(-maxTy, lightboxState.ty));
+}
+
 function applyLightboxTransform(instant = false) {
   const img = $('lightboxImg');
   img.classList.toggle('no-transition', instant);
+  clampLightboxPan();
   const { scale, tx, ty } = lightboxState;
   const swipeOffset = scale === 1 && lightboxState.isSwiping ? lightboxState.swipeDx : 0;
   img.style.transform = `translate3d(${tx + swipeOffset}px, ${ty}px, 0) scale(${scale})`;
@@ -1352,7 +1387,8 @@ function resetLightboxZoom() {
 
 function setLightboxZoom(nextScale) {
   lightboxState.scale = Math.min(4, Math.max(1, nextScale));
-  if (lightboxState.scale === 1) {
+  if (lightboxState.scale <= 1) {
+    // Возврат к исходному масштабу — всегда строгий центр
     lightboxState.tx = 0;
     lightboxState.ty = 0;
   }
@@ -1466,7 +1502,7 @@ function setupLightboxEvents() {
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const dist = Math.hypot(dx, dy);
       lightboxState.scale = Math.min(4, Math.max(1, lightboxState.startScale * (dist / lightboxState.startDist)));
-      if (lightboxState.scale === 1) {
+      if (lightboxState.scale <= 1) {
         lightboxState.tx = 0;
         lightboxState.ty = 0;
       }

@@ -1189,3 +1189,28 @@ html, body {
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
+
+
+/* Кастомные чипы тегов: кнопка удаления */
+.chip-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.chip-delete-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  cursor: pointer;
+  z-index: 2;
+}

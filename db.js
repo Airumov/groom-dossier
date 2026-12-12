@@ -90,19 +90,52 @@ export async function setSetting(key, value) {
   return runTx('settings', 'readwrite', (s) => s.put({ key, value }));
 }
 
+// Фотографии хранятся как dataURL-строки (Base64). Страховка: если в записи
+// снимок оказался Blob/File — конвертируем его в Base64 перед выгрузкой в JSON.
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function toStorablePhoto(photo) {
+  if (!photo) return null;
+  if (typeof photo === 'string') return photo; // уже Base64 (dataURL) — не трогаем
+  if (typeof Blob !== 'undefined' && photo instanceof Blob) {
+    return await blobToDataURL(photo);
+  }
+  return null;
+}
+
+async function normalizePhotosInRecord(record) {
+  const out = { ...record };
+  if ('photo' in out) out.photo = await toStorablePhoto(out.photo);
+  if (Array.isArray(out.photos)) {
+    out.photos = await Promise.all(out.photos.map((ph) => toStorablePhoto(ph)));
+  }
+  return out;
+}
+
 export async function exportAllData() {
-  const [dogs, visits, customTags] = await Promise.all([
+  const [dogs, visits, customTags, customProcs] = await Promise.all([
     getAllDogs(),
     getAllVisits(),
-    getSetting('customBehaviorTags', [])
+    getSetting('customBehaviorTags', []),
+    getSetting('customProcedures', [])
   ]);
+  const normDogs = await Promise.all(dogs.map(normalizePhotosInRecord));
+  const normVisits = await Promise.all(visits.map(normalizePhotosInRecord));
   return {
     app: 'GroomDossier',
     version: 1,
     exportedAt: new Date().toISOString(),
-    dogs,
-    visits,
-    customBehaviorTags: customTags
+    dogs: normDogs,
+    visits: normVisits,
+    customBehaviorTags: customTags,
+    customProcedures: customProcs
   };
 }
 
@@ -130,6 +163,9 @@ export async function importAllData(data, replace = false) {
     }
     if (Array.isArray(data.customBehaviorTags)) {
       settingsStore.put({ key: 'customBehaviorTags', value: data.customBehaviorTags });
+    }
+    if (Array.isArray(data.customProcedures)) {
+      settingsStore.put({ key: 'customProcedures', value: data.customProcedures });
     }
 
     tx.oncomplete = () => {
