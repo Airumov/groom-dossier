@@ -37,10 +37,14 @@ const DEFAULT_PROCEDURES = [
   'Разбор колтунов'
 ];
 
+// Максимум фотографий на один визит
+const MAX_VISIT_PHOTOS = 10;
+
 const state = {
   dogs: [],
   visits: [],
   customTags: [],
+  customProcedures: [],
   activeTab: 'dogs',
   searchQuery: '',
   visitsSearchQuery: '',
@@ -49,7 +53,8 @@ const state = {
   draftPhoto: null,
   draftVisitPhotos: [],
   selectedTags: [],
-  selectedProcedures: []
+  selectedProcedures: [],
+  statsPeriod: 'month'
 };
 
 const $ = (id) => document.getElementById(id);
@@ -64,7 +69,8 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function todayISO() {
@@ -168,6 +174,46 @@ function getDueBadge(nextVisitDate) {
   return { text: formatDateRu(nextVisitDate), cls: 'ok', urgent: false };
 }
 
+// Эффективная дата следующего визита: явная дата, иначе расчёт от последнего визита
+function getEffectiveNextVisit(dog) {
+  if (dog?.nextVisitDate) return dog.nextVisitDate;
+  const lastVisit = state.visits.find((v) => v.dogId === dog.id); // visits отсортированы по дате убыв.
+  if (!lastVisit?.date) return null;
+  const weeks = Number(dog.visitIntervalWeeks) > 0 ? Number(dog.visitIntervalWeeks) : 4;
+  return addWeeksISO(lastVisit.date, weeks);
+}
+
+function getDueInfoForDog(dog) {
+  return getDueBadge(getEffectiveNextVisit(dog));
+}
+
+// Динамический возраст: если известна дата рождения — считаем от неё,
+// иначе показываем сохранённую текстовую запись (совместимость со старыми карточками).
+function formatAgeFromBirth(birthDateStr) {
+  const birth = new Date(`${birthDateStr}T00:00:00`);
+  if (isNaN(birth)) return '';
+  const now = new Date();
+  let months = (now.getFullYear() - birth.getFullYear()) * 12 + (now.getMonth() - birth.getMonth());
+  if (now.getDate() < birth.getDate()) months--;
+  months = Math.max(0, months);
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  if (years === 0) return rest === 0 ? 'меньше месяца' : `${rest} ${pluralize(rest, 'месяц', 'месяца', 'месяцев')}`;
+  if (rest === 0) return `${years} ${pluralize(years, 'год', 'года', 'лет')}`;
+  return `${years} ${pluralize(years, 'год', 'года', 'лет')} ${rest} мес.`;
+}
+
+function getDogAgeDisplay(dog) {
+  if (dog?.birthDate) return formatAgeFromBirth(dog.birthDate);
+  return dog?.age || '';
+}
+
+function birthDateMonthsAgo(months) {
+  const d = new Date();
+  d.setMonth(d.getMonth() - months);
+  return d.toISOString().slice(0, 10);
+}
+
 function compressImage(file, maxSize = 720, quality = 0.78) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -201,14 +247,16 @@ function compressImage(file, maxSize = 720, quality = 0.78) {
 
 // Data Loading
 async function loadAll() {
-  const [dogs, visits, customTags] = await Promise.all([
+  const [dogs, visits, customTags, customProcs] = await Promise.all([
     getAllDogs(),
     getAllVisits(),
-    getSetting('customBehaviorTags', [])
+    getSetting('customBehaviorTags', []),
+    getSetting('customProcedures', [])
   ]);
   state.dogs = dogs.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   state.visits = visits.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   state.customTags = Array.isArray(customTags) ? customTags : [];
+  state.customProcedures = Array.isArray(customProcs) ? customProcs : [];
   renderAll();
 }
 
@@ -246,7 +294,7 @@ function pluralize(n, one, few, many) {
 
 function updateRemindersBadge() {
   const urgentCount = state.dogs.filter((d) => {
-    const b = getDueBadge(d.nextVisitDate);
+    const b = getDueInfoForDog(d);
     return b && b.urgent;
   }).length;
   const badge = $('remindersBadge');
@@ -268,7 +316,7 @@ function getFilteredDogs() {
       });
       if (!hasWarn && !dog.behaviorNotes) return false;
     } else if (state.activeFilter === 'due') {
-      const b = getDueBadge(dog.nextVisitDate);
+      const b = getDueInfoForDog(dog);
       if (!b || !b.urgent) return false;
     }
 
@@ -347,7 +395,7 @@ function renderDogsList() {
 function openDossier(dogId) {
   state.currentDossierDogId = dogId;
   renderDossier(dogId);
-  $('dossierModal').classList.remove('hidden');
+  openLayer('dossierModal');
 }
 
 function renderDossier(dogId) {
@@ -359,7 +407,7 @@ function renderDossier(dogId) {
 
   const dogVisits = state.visits.filter((v) => v.dogId === dogId);
   const totalSpent = dogVisits.reduce((sum, v) => sum + Number(v.price || 0), 0);
-  const due = getDueBadge(dog.nextVisitDate);
+  const due = getDueInfoForDog(dog);
 
   const phoneDigits = normalizePhoneDigits(dog.ownerPhone);
   const tgHandle = (dog.ownerMessenger || '').trim().replace(/^@/, '');
@@ -368,7 +416,7 @@ function renderDossier(dogId) {
     ? dog.behaviorTags.map((t) => `<span class="tag tag-${getTagType(t)}">${escapeHtml(t)}</span>`).join('')
     : '<span class="dog-breed">Теги не выбраны</span>';
 
-  const metaParts = [dog.breed, dog.age, dog.weight ? `${dog.weight} кг` : '', dog.gender].filter(Boolean);
+  const metaParts = [dog.breed, getDogAgeDisplay(dog), dog.weight ? `${dog.weight} кг` : '', dog.gender].filter(Boolean);
 
   $('dossierBody').innerHTML = `
     <div class="dossier-hero">
@@ -487,10 +535,13 @@ function renderDossier(dogId) {
 
 // Add / Edit Dog Modal
 function renderBehaviorPicker() {
+  // Все теги: пресеты, сохранённые кастомные и все выбранные у карточки —
+  // чтобы кастомные теги не пропадали при рендере и не терялись при сохранении.
   const allLabels = [
     ...DEFAULT_BEHAVIOR_TAGS.map((t) => t.label),
-    ...state.customTags.filter((t) => !DEFAULT_BEHAVIOR_TAGS.some((d) => d.label === t))
-  ];
+    ...state.customTags,
+    ...state.selectedTags
+  ].filter((label, idx, arr) => label && arr.indexOf(label) === idx);
   $('behaviorTagsPicker').innerHTML = allLabels
     .map((label) => {
       const selected = state.selectedTags.includes(label);
@@ -536,6 +587,7 @@ function openDogForm(dog = null) {
   $('dogBreedInput').value = dog?.breed || '';
   $('dogWeightInput').value = dog?.weight || '';
   $('dogAgeInput').value = dog?.age || '';
+  $('dogBirthDateInput').value = dog?.birthDate || '';
   $('dogGenderInput').value = dog?.gender || '';
   $('ownerNameInput').value = dog?.ownerName || '';
   $('ownerPhoneInput').value = dog?.ownerPhone || '';
@@ -555,7 +607,7 @@ function openDogForm(dog = null) {
     $('deleteDogWrap').classList.add('hidden');
   }
 
-  $('dogFormModal').classList.remove('hidden');
+  openLayer('dogFormModal');
 }
 
 async function handleSaveDog() {
@@ -576,6 +628,7 @@ async function handleSaveDog() {
     breed: $('dogBreedInput').value.trim(),
     weight: $('dogWeightInput').value.trim(),
     age: $('dogAgeInput').value.trim(),
+    birthDate: $('dogBirthDateInput').value || null,
     gender: $('dogGenderInput').value,
     photo: state.draftPhoto,
     ownerName: $('ownerNameInput').value.trim(),
@@ -591,14 +644,21 @@ async function handleSaveDog() {
   };
 
   await saveDog(dog);
-  $('dogFormModal').classList.add('hidden');
+  uiCloseLayer('dogFormModal');
   showToast(existing ? 'Досье обновлено' : 'Питомец добавлен');
   await loadAll();
 }
 
 // Add Visit Modal
 function renderProceduresPicker() {
-  $('proceduresPicker').innerHTML = DEFAULT_PROCEDURES.map((proc) => {
+  // Все процедуры: пресеты, сохранённые пользовательские и выбранные —
+  // чтобы свои названия не пропадали при рендере и не терялись при сохранении.
+  const allProcs = [
+    ...DEFAULT_PROCEDURES,
+    ...state.customProcedures,
+    ...state.selectedProcedures
+  ].filter((p, idx, arr) => p && arr.indexOf(p) === idx);
+  $('proceduresPicker').innerHTML = allProcs.map((proc) => {
     const selected = state.selectedProcedures.includes(proc);
     return `<button type="button" class="pick-chip ${selected ? 'selected' : ''}" data-proc="${escapeHtml(proc)}">${escapeHtml(proc)}</button>`;
   }).join('');
@@ -618,8 +678,10 @@ function renderProceduresPicker() {
 
 function renderVisitPhotosGrid() {
   const grid = $('visitPhotosGrid');
+  const label = $('visitPhotosInputLabel');
   if (!state.draftVisitPhotos.length) {
     grid.innerHTML = '';
+    if (label) label.textContent = '📷 Добавить фото (можно несколько)';
     return;
   }
   grid.innerHTML = state.draftVisitPhotos
@@ -639,6 +701,8 @@ function renderVisitPhotosGrid() {
       renderVisitPhotosGrid();
     });
   });
+
+  if (label) label.textContent = `📷 Добавить фото (ещё ${Math.max(0, MAX_VISIT_PHOTOS - state.draftVisitPhotos.length)})`;
 }
 
 function openVisitForm(dogId, visit = null) {
@@ -652,14 +716,13 @@ function openVisitForm(dogId, visit = null) {
   $('updateNextVisitCheck').checked = !visit;
 
   const procs = visit?.procedures || ['Комплекс'];
-  state.selectedProcedures = procs.filter((p) => DEFAULT_PROCEDURES.includes(p));
-  const customProcs = procs.filter((p) => !DEFAULT_PROCEDURES.includes(p));
-  $('visitCustomProcInput').value = customProcs.join(', ');
+  state.selectedProcedures = [...procs];
+  $('visitCustomProcInput').value = '';
 
   state.draftVisitPhotos = [...(visit?.photos || [])];
   renderVisitPhotosGrid();
   renderProceduresPicker();
-  $('visitFormModal').classList.remove('hidden');
+  openLayer('visitFormModal');
 }
 
 async function handleSaveVisit() {
@@ -671,10 +734,20 @@ async function handleSaveVisit() {
     return;
   }
 
-  const customProc = $('visitCustomProcInput').value.trim();
+  // Чипы уже содержат выбор; вводимое вручную название добавляем в визит
+  // и сохраняем в список частых процедур, чтобы потом выбирать чипом.
+  const typed = $('visitCustomProcInput').value.trim();
   const procedures = [...state.selectedProcedures];
-  if (customProc) {
-    customProc.split(',').map((s) => s.trim()).filter(Boolean).forEach((p) => procedures.push(p));
+  if (typed) {
+    const parts = typed.split(',').map((s) => s.trim()).filter(Boolean);
+    parts.forEach((p) => {
+      if (!procedures.includes(p)) procedures.push(p);
+    });
+    const newCustom = parts.filter((p) => !DEFAULT_PROCEDURES.includes(p) && !state.customProcedures.includes(p));
+    if (newCustom.length) {
+      state.customProcedures.push(...newCustom);
+      await setSetting('customProcedures', state.customProcedures);
+    }
   }
 
   const existing = visitId ? state.visits.find((v) => v.id === visitId) : null;
@@ -700,7 +773,7 @@ async function handleSaveVisit() {
     await saveDog(updatedDog);
   }
 
-  $('visitFormModal').classList.add('hidden');
+  uiCloseLayer('visitFormModal');
   showToast(existing ? 'Визит обновлён' : 'Визит сохранён');
   await loadAll();
 }
@@ -714,8 +787,12 @@ function renderRemindersTab() {
   );
 
   const dueDogs = state.dogs
-    .filter((d) => d.nextVisitDate && (!q || matchingDogIds.has(d.id)))
-    .map((d) => ({ dog: d, diff: diffDaysFromToday(d.nextVisitDate), badge: getDueBadge(d.nextVisitDate) }))
+    .filter((d) => !q || matchingDogIds.has(d.id))
+    .map((d) => {
+      const nextDate = getEffectiveNextVisit(d);
+      return { dog: d, diff: diffDaysFromToday(nextDate), badge: getDueBadge(nextDate) };
+    })
+    .filter((x) => x.badge)
     .sort((a, b) => a.diff - b.diff);
 
   const overdue = dueDogs.filter((x) => x.diff <= 0);
@@ -725,7 +802,7 @@ function renderRemindersTab() {
   const filteredVisits = state.visits.filter((v) => {
     if (!q) return true;
     if (matchingDogIds.has(v.dogId)) return true;
-    const text = [...(v.procedures || []), v.notes || '', formatDateRu(v.date)].join(' ').toLowerCase();
+    const text = [...(v.procedures || []), v.notes || '', formatDateRu(v.date), String(v.price || ''), formatMoney(v.price)].join(' ').toLowerCase();
     return text.includes(q.toLowerCase());
   });
 
@@ -819,12 +896,31 @@ function renderRemindersTab() {
 // Stats Tab
 function renderStatsTab() {
   const container = $('statsContent');
-  const currentMonth = todayISO().slice(0, 7);
-  const monthVisits = state.visits.filter((v) => (v.date || '').startsWith(currentMonth));
-  const monthRevenue = monthVisits.reduce((s, v) => s + Number(v.price || 0), 0);
+  const period = state.statsPeriod || 'month';
+  const today = todayISO();
+  const [curYear, curMonth] = today.split('-').map(Number);
+
+  const quarterIdx = Math.floor((curMonth - 1) / 3); // 0..3
+  const quarterStartMonth = quarterIdx * 3 + 1;
+  const quarterStart = `${curYear}-${String(quarterStartMonth).padStart(2, '0')}-01`;
+  const qEndYear = quarterStartMonth + 3 > 12 ? curYear + 1 : curYear;
+  const qEndMonth = quarterStartMonth + 3 > 12 ? quarterStartMonth + 3 - 12 : quarterStartMonth + 3;
+  const quarterEnd = `${qEndYear}-${String(qEndMonth).padStart(2, '0')}-01`;
+
+  const inPeriod = (date) => {
+    if (!date) return false;
+    if (period === 'all') return true;
+    if (period === 'month') return date.startsWith(today.slice(0, 7));
+    if (period === 'year') return date.startsWith(today.slice(0, 4));
+    return date >= quarterStart && date < quarterEnd;
+  };
+
+  const periodVisits = state.visits.filter((v) => inPeriod(v.date));
+  const periodRevenue = periodVisits.reduce((s, v) => s + Number(v.price || 0), 0);
   const totalRevenue = state.visits.reduce((s, v) => s + Number(v.price || 0), 0);
-  const paidVisits = state.visits.filter((v) => Number(v.price) > 0);
-  const avgCheck = paidVisits.length ? Math.round(totalRevenue / paidVisits.length) : 0;
+  const paidPeriodVisits = periodVisits.filter((v) => Number(v.price) > 0);
+  const avgCheck = paidPeriodVisits.length ? Math.round(periodRevenue / paidPeriodVisits.length) : 0;
+  const periodLabels = { month: 'за этот месяц', quarter: 'за квартал', year: 'за год', all: 'за всё время' };
 
   const procCounts = {};
   for (const v of state.visits) {
@@ -834,19 +930,29 @@ function renderStatsTab() {
   }
   const topProcs = Object.entries(procCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
+  const segBtns = [
+    ['month', 'Месяц'],
+    ['quarter', 'Квартал'],
+    ['year', 'Год'],
+    ['all', 'Всё время']
+  ]
+    .map(([key, label]) => `<button class="seg-btn ${period === key ? 'active' : ''}" data-period="${key}" type="button">${label}</button>`)
+    .join('');
+
   container.innerHTML = `
+    <div class="segmented">${segBtns}</div>
     <div class="stat-grid">
       <div class="stat-box">
-        <div class="stat-val">${formatMoney(monthRevenue)}</div>
-        <div class="stat-label">Доход за этот месяц</div>
+        <div class="stat-val">${formatMoney(periodRevenue)}</div>
+        <div class="stat-label">Доход ${periodLabels[period]}</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">${monthVisits.length}</div>
-        <div class="stat-label">Визитов в этом месяце</div>
+        <div class="stat-val">${periodVisits.length}</div>
+        <div class="stat-label">Визитов ${periodLabels[period]}</div>
       </div>
       <div class="stat-box">
         <div class="stat-val">${formatMoney(avgCheck)}</div>
-        <div class="stat-label">Средний чек</div>
+        <div class="stat-label">Средний чек ${periodLabels[period]}</div>
       </div>
       <div class="stat-box">
         <div class="stat-val">${formatMoney(totalRevenue)}</div>
@@ -871,6 +977,13 @@ function renderStatsTab() {
       }
     </div>
   `;
+
+  container.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.statsPeriod = btn.dataset.period;
+      renderStatsTab();
+    });
+  });
 }
 
 // Settings / Backup Tab
@@ -945,6 +1058,7 @@ async function loadDemoData() {
       weight: '3.2',
       age: '3 года',
       gender: 'Мальчик',
+      birthDate: birthDateMonthsAgo(36),
       photo: null,
       ownerName: 'Анна',
       ownerPhone: '+7 916 555-12-34',
@@ -964,6 +1078,7 @@ async function loadDemoData() {
       weight: '4.8',
       age: '1.5 года',
       gender: 'Девочка',
+      birthDate: birthDateMonthsAgo(18),
       photo: null,
       ownerName: 'Дмитрий',
       ownerPhone: '+7 903 777-88-99',
@@ -983,6 +1098,7 @@ async function loadDemoData() {
       weight: '7.5',
       age: '5 лет',
       gender: 'Мальчик',
+      birthDate: birthDateMonthsAgo(60),
       photo: null,
       ownerName: 'Марина',
       ownerPhone: '+7 926 111-22-33',
@@ -1067,10 +1183,31 @@ function setupEvents() {
   $('emptyAddBtn').addEventListener('click', () => openDogForm(null));
   $('emptyDemoBtn').addEventListener('click', loadDemoData);
 
+  // Закрытие модалок по клику на затемнённый фон (оверлей)
+  const bindOverlayClose = (modalId) => {
+    const modal = $(modalId);
+    modal.addEventListener('click', (e) => {
+      if (e.target !== modal) return;
+      uiCloseLayer(modalId);
+    });
+  };
+  bindOverlayClose('dossierModal');
+  bindOverlayClose('dogFormModal');
+  bindOverlayClose('visitFormModal');
+
+  // Enter в форме сохраняет карточку/визит, а не перезагружает страницу
+  $('dogForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleSaveDog();
+  });
+  $('visitForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleSaveVisit();
+  });
+
   // Dossier Modal
   $('dossierCloseBtn').addEventListener('click', () => {
-    $('dossierModal').classList.add('hidden');
-    state.currentDossierDogId = null;
+    uiCloseLayer('dossierModal');
   });
 
   $('dossierEditBtn').addEventListener('click', () => {
@@ -1111,6 +1248,20 @@ function setupEvents() {
     renderBehaviorPicker();
   });
 
+  $('addCustomProcBtn').addEventListener('click', async () => {
+    const val = $('visitCustomProcInput').value.trim();
+    if (!val) return;
+    if (!state.customProcedures.includes(val) && !DEFAULT_PROCEDURES.includes(val)) {
+      state.customProcedures.push(val);
+      await setSetting('customProcedures', state.customProcedures);
+    }
+    if (!state.selectedProcedures.includes(val)) {
+      state.selectedProcedures.push(val);
+    }
+    $('visitCustomProcInput').value = '';
+    renderProceduresPicker();
+  });
+
   $('visitIntervalInput').addEventListener('change', () => {
     const weeks = Number($('visitIntervalInput').value);
     if (weeks > 0 && !$('nextVisitDateInput').value) {
@@ -1123,8 +1274,8 @@ function setupEvents() {
     if (!id) return;
     if (!confirm('Удалить карточку этого питомца и всю его историю визитов?')) return;
     await deleteDogAndVisits(id);
-    $('dogFormModal').classList.add('hidden');
-    $('dossierModal').classList.add('hidden');
+    uiCloseLayer('dogFormModal');
+    uiCloseLayer('dossierModal');
     showToast('Карточка удалена');
     await loadAll();
   });
@@ -1136,7 +1287,7 @@ function setupEvents() {
   $('visitPhotosInput').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-    const maxPhotos = 6;
+    const maxPhotos = MAX_VISIT_PHOTOS;
     const remaining = maxPhotos - state.draftVisitPhotos.length;
     if (remaining <= 0) {
       showToast(`Максимум ${maxPhotos} фото на визит`);
@@ -1177,6 +1328,7 @@ const lightboxState = {
   swipeStartX: 0,
   swipeDx: 0,
   isSwiping: false,
+  pinchSeen: false,
   lastTapTime: 0
 };
 
@@ -1246,12 +1398,11 @@ function openLightbox(photos, startIndex = 0) {
   lightboxState.index = Math.max(0, Math.min(startIndex, lightboxState.photos.length - 1));
   resetLightboxZoom();
   renderLightboxSlide();
-  $('photoLightbox').classList.remove('hidden');
+  openLayer('photoLightbox');
 }
 
 function closeLightbox() {
-  $('photoLightbox').classList.add('hidden');
-  resetLightboxZoom();
+  uiCloseLayer('photoLightbox');
 }
 
 function setupLightboxEvents() {
@@ -1279,6 +1430,8 @@ function setupLightboxEvents() {
   stage.addEventListener('touchstart', (e) => {
     if (e.touches.length === 2) {
       lightboxState.isSwiping = false;
+      lightboxState.swipeDx = 0;
+      lightboxState.pinchSeen = true;
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       lightboxState.startDist = Math.hypot(dx, dy);
@@ -1335,11 +1488,22 @@ function setupLightboxEvents() {
     if (e.touches.length < 2) {
       lightboxState.startDist = 0;
     }
+    if (e.touches.length === 0) {
+      // Жест завершён: если в нём был pinch — свайп не срабатывает
+      if (lightboxState.pinchSeen) {
+        lightboxState.pinchSeen = false;
+        lightboxState.isSwiping = false;
+        lightboxState.swipeDx = 0;
+        applyLightboxTransform(false);
+        return;
+      }
+      lightboxState.pinchSeen = false;
+    }
     if (lightboxState.isSwiping && e.touches.length === 0) {
       const dx = lightboxState.swipeDx;
       lightboxState.isSwiping = false;
       lightboxState.swipeDx = 0;
-      if (Math.abs(dx) > 45 && lightboxState.photos.length > 1) {
+      if (Math.abs(dx) > 60 && lightboxState.photos.length > 1) {
         stepLightbox(dx < 0 ? 1 : -1);
       } else {
         applyLightboxTransform(false);
@@ -1354,6 +1518,53 @@ function setupLightboxEvents() {
     else if (e.key === 'ArrowRight') stepLightbox(1);
   });
 }
+
+// --- Пошаговая навигация «Назад»: открытые слои (модалки, карточка, галерея) ---
+// При открытии слой пушится в history.pushState, системная кнопка «Назад»
+// закрывает верхний слой (popstate), а ручное закрытие «съедает» одно состояние.
+const layerStack = []; // 'dossierModal' | 'dogFormModal' | 'visitFormModal' | 'photoLightbox'
+let pushedStates = 0; // сколько состояний мы добавили через pushState
+let ignorePopstate = 0; // сколько popstate ожидается после собственного history.back()
+
+function closeLayerOnly(id) {
+  $(id).classList.add('hidden');
+  if (id === 'dossierModal') state.currentDossierDogId = null;
+  if (id === 'photoLightbox') resetLightboxZoom();
+}
+
+function openLayer(id) {
+  layerStack.push(id);
+  $(id).classList.remove('hidden');
+  try {
+    history.pushState({ groomLayer: true }, '');
+    pushedStates++;
+  } catch (err) {}
+}
+
+function uiCloseLayer(id) {
+  const idx = layerStack.lastIndexOf(id);
+  if (idx !== -1) layerStack.splice(idx, 1);
+  closeLayerOnly(id);
+  if (pushedStates > 0) {
+    pushedStates--;
+    ignorePopstate++;
+    try {
+      history.back();
+    } catch (err) {
+      ignorePopstate = 0;
+    }
+  }
+}
+
+window.addEventListener('popstate', () => {
+  if (ignorePopstate > 0) {
+    ignorePopstate--;
+    return;
+  }
+  if (pushedStates > 0) pushedStates = Math.max(0, pushedStates - 1);
+  const top = layerStack.pop();
+  if (top) closeLayerOnly(top);
+});
 
 // Register Service Worker with automatic update & IndexedDB preservation
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

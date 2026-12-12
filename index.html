@@ -216,9 +216,14 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <label for="dogBirthDateInput">Дата рождения (возраст посчитается сам)</label>
+          <input id="dogBirthDateInput" type="date">
+        </div>
+
         <div class="form-row-2">
           <div class="form-group">
-            <label for="dogAgeInput">Возраст</label>
+            <label for="dogAgeInput">Возраст (если дата рождения неизвестна)</label>
             <input id="dogAgeInput" type="text" placeholder="2 года">
           </div>
           <div class="form-group">
@@ -323,13 +328,16 @@
         <div class="form-group">
           <label>Процедуры</label>
           <div id="proceduresPicker" class="tags-picker"></div>
-          <input id="visitCustomProcInput" type="text" placeholder="Другая процедура или уточнение...">
+          <div class="custom-tag-row">
+            <input id="visitCustomProcInput" type="text" placeholder="Своё название процедуры (например: Моделирование)">
+            <button id="addCustomProcBtn" type="button" class="btn btn-secondary btn-sm">+ Процедура</button>
+          </div>
         </div>
 
         <div class="form-group">
           <label>Фотографии визита (до / после, можно выбрать 2–3 и больше)</label>
           <div id="visitPhotosGrid" class="visit-photos-grid"></div>
-          <label for="visitPhotosInput" class="btn btn-secondary btn-sm" style="align-self:flex-start;cursor:pointer;">
+          <label id="visitPhotosInputLabel" for="visitPhotosInput" class="btn btn-secondary btn-sm" style="align-self:flex-start;cursor:pointer;">
             📷 Добавить фото (можно несколько)
           </label>
           <input id="visitPhotosInput" type="file" accept="image/*" multiple class="hidden">
