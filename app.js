@@ -263,6 +263,7 @@ async function loadAll() {
 function renderAll() {
   updateHeader();
   updateRemindersBadge();
+  updateBackupBanner();
   renderDogsList();
   renderRemindersTab();
   renderStatsTab();
@@ -290,6 +291,46 @@ function pluralize(n, one, few, many) {
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
   return many;
+}
+
+// --- Умные напоминания о резервной копии (состояние в localStorage, схема IndexedDB не меняется) ---
+const BACKUP_DAYS_LIMIT = 14;
+const BACKUP_CHANGES_LIMIT = 10;
+
+function getBackupState() {
+  try {
+    return {
+      lastBackupAt: Number(localStorage.getItem('groomLastBackupAt') || 0),
+      changesSinceBackup: Number(localStorage.getItem('groomChangesSinceBackup') || 0),
+      snoozedUntil: Number(localStorage.getItem('groomBackupSnoozedUntil') || 0)
+    };
+  } catch (err) {
+    return { lastBackupAt: 0, changesSinceBackup: 0, snoozedUntil: 0 };
+  }
+}
+
+function markBackupDone() {
+  try {
+    localStorage.setItem('groomLastBackupAt', String(Date.now()));
+    localStorage.setItem('groomChangesSinceBackup', '0');
+    localStorage.removeItem('groomBackupSnoozedUntil');
+  } catch (err) {}
+}
+
+function bumpBackupChanges(step = 1) {
+  try {
+    const cur = Number(localStorage.getItem('groomChangesSinceBackup') || 0);
+    localStorage.setItem('groomChangesSinceBackup', String(cur + step));
+  } catch (err) {}
+}
+
+function formatDateTimeRu(ts) {
+  const d = new Date(ts);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}.${mm}.${d.getFullYear()} в ${hh}:${mi}`;
 }
 
 function updateRemindersBadge() {
@@ -388,6 +429,50 @@ function renderDogsList() {
 
   list.querySelectorAll('.dog-card').forEach((card) => {
     card.addEventListener('click', () => openDossier(card.dataset.dogId));
+  });
+}
+
+// Плашка-напоминание о резервной копии на вкладке «Питомцы»
+function updateBackupBanner() {
+  const el = $('backupBanner');
+  if (!el) return;
+  const st = getBackupState();
+  const now = Date.now();
+  const daysSince = st.lastBackupAt ? Math.floor((now - st.lastBackupAt) / 86400000) : null;
+  const neverDone = !st.lastBackupAt && state.dogs.length > 0;
+  const tooOld = st.lastBackupAt && daysSince > BACKUP_DAYS_LIMIT;
+  const tooMany = st.changesSinceBackup >= BACKUP_CHANGES_LIMIT;
+  const snoozed = st.snoozedUntil > now;
+
+  let reason = '';
+  if (tooOld) reason = `Давно не делали резервную копию (${daysSince} дн.)`;
+  else if (neverDone) reason = 'Резервную копию ещё не делали';
+  else if (tooMany) {
+    reason = `Накопилось ${st.changesSinceBackup} ${pluralize(st.changesSinceBackup, 'изменение', 'изменения', 'изменений')} без бэкапа`;
+  }
+
+  if (!reason || snoozed) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+
+  el.classList.remove('hidden');
+  el.innerHTML = `
+    <div class="backup-banner-text">💾 ${escapeHtml(reason)}</div>
+    <div class="backup-banner-actions">
+      <button id="bannerBackupBtn" class="btn btn-primary btn-sm" type="button">Сохранить копию</button>
+      <button id="bannerLaterBtn" class="btn btn-secondary btn-sm" type="button">Позже</button>
+    </div>`;
+
+  $('bannerBackupBtn').addEventListener('click', () => {
+    exportBackupToFile();
+  });
+  $('bannerLaterBtn').addEventListener('click', () => {
+    try {
+      localStorage.setItem('groomBackupSnoozedUntil', String(Date.now() + 24 * 3600 * 1000));
+    } catch (err) {}
+    el.classList.add('hidden');
   });
 }
 
@@ -661,6 +746,7 @@ async function handleSaveDog() {
   };
 
   await saveDog(dog);
+  bumpBackupChanges();
   uiCloseLayer('dogFormModal');
   showToast(existing ? 'Досье обновлено' : 'Питомец добавлен');
   await loadAll();
@@ -780,6 +866,7 @@ async function handleSaveVisit() {
   };
 
   await saveVisit(visit);
+  bumpBackupChanges();
 
   const dog = state.dogs.find((d) => d.id === dogId);
   if (dog) {
@@ -1003,11 +1090,32 @@ function renderStatsTab() {
   });
 }
 
+// Экспорт бэкапа в JSON; имя файла с текущей датой: groom-dossier-backup-YYYY-MM-DD.json
+async function exportBackupToFile() {
+  const data = await exportAllData();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `groom-dossier-backup-${todayISO()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  markBackupDone();
+  showToast('Резервная копия скачана');
+  updateBackupBanner();
+  if (state.activeTab === 'settings') renderSettingsTab();
+}
+
 // Settings / Backup Tab
 function renderSettingsTab() {
+  const backupState = getBackupState();
+  const lastBackupText = backupState.lastBackupAt
+    ? `Последняя копия: ${formatDateTimeRu(backupState.lastBackupAt)}`
+    : 'Резервная копия ещё не создавалась';
   $('settingsContent').innerHTML = `
     <div class="settings-card">
       <h3>💾 Резервная копия (JSON)</h3>
+      <p class="backup-meta">${lastBackupText}</p>
       <p>Все карточки, фото и визиты хранятся локально в памяти телефона. Рекомендуем периодически сохранять файл копии, чтобы не потерять базу при смене телефона или очистке браузера.</p>
       <button id="exportBackupBtn" class="btn btn-primary" type="button">Скачать резервную копию</button>
       <label for="importBackupInput" class="btn btn-secondary" style="cursor:pointer;">Загрузить из файла (восстановить)</label>
@@ -1027,17 +1135,7 @@ function renderSettingsTab() {
     </div>
   `;
 
-  $('exportBackupBtn').addEventListener('click', async () => {
-    const data = await exportAllData();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `groom-dossier-backup-${todayISO()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Резервная копия скачана');
-  });
+  $('exportBackupBtn').addEventListener('click', () => exportBackupToFile());
 
   $('importBackupInput').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -1047,6 +1145,7 @@ function renderSettingsTab() {
       const json = JSON.parse(text);
       const replace = confirm('Заменить текущую базу данными из файла?\n\nОК — заменить полностью\nОтмена — объединить (добавить к текущей)');
       const res = await importAllData(json, replace);
+      markBackupDone();
       showToast(`Загружено: ${res.dogsCount} пит., ${res.visitsCount} виз.`);
       await loadAll();
     } catch (err) {

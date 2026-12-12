@@ -1214,3 +1214,33 @@ html, body {
   cursor: pointer;
   z-index: 2;
 }
+
+
+/* Напоминание о резервной копии */
+.backup-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--warn-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin: 10px 16px 4px;
+}
+
+.backup-banner-text {
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--warn);
+}
+
+.backup-banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.backup-meta {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin: -6px 0 2px;
+}
