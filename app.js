@@ -392,23 +392,42 @@ async function shareReminder(dog) {
   } catch (err) {
     if (err && err.name === 'AbortError') return; // пользователь закрыл лист
   }
+  const copied = await copyTextToClipboard(message);
+  if (copied) showToast('Текст напоминания скопирован');
+  else showToast(message);
+}
+
+async function copyTextToClipboard(text) {
   try {
-    await navigator.clipboard.writeText(message);
-    showToast('Текст напоминания скопирован');
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
   } catch (err) {
-    showToast(message);
+    return false;
   }
 }
 
-// МАКС: диплинка по номеру телефона у мессенджера нет. Копируем текст напоминания
-// и открываем веб-версию, где клиент находится поиском по номеру.
+// В МАКС нет ссылки на чат по номеру (только max.ru/u/… из приложения), а
+// web.max.ru требует входа. Поэтому просто копируем номер клиента: его вставляют
+// в поиск «Чаты» → «Найти по номеру», и чат открывается без сохранения контакта.
 async function openMaxContact(dog) {
-  const message = buildReminderMessage(dog);
-  try {
-    await navigator.clipboard.writeText(message);
-  } catch (err) {}
-  window.open('https://web.max.ru', '_blank', 'noopener');
-  showToast('Текст скопирован. В МАКС найдите клиента по номеру');
+  const phone = normalizePhoneDigits(dog.ownerPhone);
+  const copied = phone ? await copyTextToClipboard(`+${phone}`) : false;
+  showToast(
+    copied
+      ? 'Номер скопирован. В МАКС: «Чаты» → «Найти по номеру»'
+      : `Номер клиента: +${phone}`
+  );
 }
 
 function updateRemindersBadge() {

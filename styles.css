@@ -1244,3 +1244,16 @@ html, body {
   color: var(--text-muted);
   margin: -6px 0 2px;
 }
+
+
+/* Кнопки-контакты на <button> (МАКС, Напомнить): выглядят как обычные контактные кнопки */
+button.contact-btn {
+  border: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.2;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
