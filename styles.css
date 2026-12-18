@@ -1257,3 +1257,29 @@ button.contact-btn {
   appearance: none;
   -webkit-appearance: none;
 }
+
+
+/* Предупреждения по собаке */
+.warning-banner {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+}
+
+.warning-banner-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--danger);
+  margin-bottom: 6px;
+}
+
+.warning-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.warn-badge {
+  font-size: 0.95rem;
+}

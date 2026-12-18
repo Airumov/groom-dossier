@@ -1,4 +1,4 @@
-const CACHE_NAME = 'groom-dossier-v12';
+const CACHE_NAME = 'groom-dossier-v13';
 const ASSETS = [
   './',
   './index.html',

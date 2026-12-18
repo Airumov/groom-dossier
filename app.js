@@ -40,6 +40,24 @@ const DEFAULT_PROCEDURES = [
 // Максимум фотографий на один визит
 const MAX_VISIT_PHOTOS = 10;
 
+// Предупреждения по собаке (важное для безопасности и здоровья)
+const DOG_WARNINGS = [
+  { label: 'Кусается', type: 'danger' },
+  { label: 'Огрызается', type: 'warn' },
+  { label: 'Боится фена', type: 'warn' },
+  { label: 'Боится воды', type: 'warn' },
+  { label: 'Не даёт стричь когти', type: 'warn' },
+  { label: 'Аллергия', type: 'danger' },
+  { label: 'Принимает лекарства', type: 'warn' },
+  { label: 'Хроническая болезнь', type: 'danger' },
+  { label: 'Беременная сука', type: 'warn' }
+];
+
+function getWarningType(label) {
+  const found = DOG_WARNINGS.find((w) => w.label === label);
+  return found ? found.type : 'warn';
+}
+
 const state = {
   dogs: [],
   visits: [],
@@ -54,6 +72,7 @@ const state = {
   draftVisitPhotos: [],
   selectedTags: [],
   selectedProcedures: [],
+  selectedWarnings: [],
   statsPeriod: 'month'
 };
 
@@ -504,7 +523,7 @@ function renderDogsList() {
           }
           <div class="dog-card-body">
             <div class="dog-card-top">
-              <h3 class="dog-name">${escapeHtml(dog.name)}</h3>
+              <h3 class="dog-name">${escapeHtml(dog.name)}${dog.warnings?.length ? ` <span class="warn-badge" title="Есть предупреждения">⚠️</span>` : ''}</h3>
               ${due ? `<span class="due-pill ${due.cls}">${escapeHtml(due.text)}</span>` : ''}
             </div>
             <div class="dog-breed">${escapeHtml(dog.breed || 'Порода не указана')}${dog.weight ? ` • ${escapeHtml(dog.weight)} кг` : ''}</div>
@@ -614,6 +633,17 @@ function renderDossier(dogId) {
         ${due ? `<span class="due-pill ${due.cls}">След. визит: ${escapeHtml(due.text)}</span>` : ''}
       </div>
     </div>
+
+    ${
+      dog.warnings && dog.warnings.length
+        ? `<div class="warning-banner">
+            <div class="warning-banner-title">⚠️ Внимание</div>
+            <div class="warning-tags">${dog.warnings
+              .map((w) => `<span class="tag tag-${getWarningType(w)}">${escapeHtml(w)}</span>`)
+              .join('')}</div>
+          </div>`
+        : ''
+    }
 
     <div class="dossier-card">
       <div class="dossier-card-title">
@@ -771,6 +801,42 @@ function renderBehaviorPicker() {
   });
 }
 
+function renderWarningsPicker() {
+  $('warningsPicker').innerHTML = DOG_WARNINGS.map(
+    (w) => `
+      <button type="button" class="pick-chip ${state.selectedWarnings.includes(w.label) ? `selected type-${w.type}` : ''}" data-warn="${escapeHtml(w.label)}">${escapeHtml(w.label)}</button>`
+  ).join('');
+
+  $('warningsPicker').querySelectorAll('.pick-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const label = chip.dataset.warn;
+      if (state.selectedWarnings.includes(label)) {
+        state.selectedWarnings = state.selectedWarnings.filter((w) => w !== label);
+      } else {
+        state.selectedWarnings.push(label);
+      }
+      renderWarningsPicker();
+    });
+  });
+}
+
+// Предупреждения собаки в форме визита — крупно, до начала работы
+function updateVisitWarningBanner(dogId) {
+  const banner = $('visitWarningBanner');
+  if (!banner) return;
+  const dog = state.dogs.find((d) => d.id === dogId);
+  const ws = dog?.warnings || [];
+  if (ws.length) {
+    banner.classList.remove('hidden');
+    banner.innerHTML = `<div class="warning-banner-title">⚠️ ${escapeHtml(dog.name)}</div><div class="warning-tags">${ws
+      .map((w) => `<span class="tag tag-${getWarningType(w)}">${escapeHtml(w)}</span>`)
+      .join('')}</div>`;
+  } else {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+  }
+}
+
 function updatePhotoPreview(photoData) {
   state.draftPhoto = photoData || null;
   if (photoData) {
@@ -796,6 +862,8 @@ function openDogForm(dog = null) {
   $('dogWeightInput').value = dog?.weight || '';
   $('dogAgeInput').value = dog?.age || '';
   $('dogBirthDateInput').value = dog?.birthDate || '';
+  state.selectedWarnings = [...(dog?.warnings || [])];
+  renderWarningsPicker();
   $('dogGenderInput').value = dog?.gender || '';
   $('ownerNameInput').value = dog?.ownerName || '';
   $('ownerPhoneInput').value = dog?.ownerPhone || '';
@@ -837,6 +905,7 @@ async function handleSaveDog() {
     weight: $('dogWeightInput').value.trim(),
     age: $('dogAgeInput').value.trim(),
     birthDate: $('dogBirthDateInput').value || null,
+    warnings: [...state.selectedWarnings],
     gender: $('dogGenderInput').value,
     photo: state.draftPhoto,
     ownerName: $('ownerNameInput').value.trim(),
@@ -918,6 +987,7 @@ function openVisitForm(dogId, visit = null) {
   $('visitForm').reset();
   $('visitIdInput').value = visit ? visit.id : '';
   $('visitDogIdInput').value = dogId;
+  updateVisitWarningBanner(dogId);
   $('visitFormTitle').textContent = visit ? 'Редактировать визит' : 'Новый визит';
   $('visitDateInput').value = visit?.date || todayISO();
   $('visitPriceInput').value = visit?.price || '';
@@ -1032,7 +1102,7 @@ function renderRemindersTab() {
             }
             <div class="dog-card-body">
               <div class="dog-card-top">
-                <h3 class="dog-name">${escapeHtml(dog.name)}</h3>
+                <h3 class="dog-name">${escapeHtml(dog.name)}${dog.warnings?.length ? ` <span class="warn-badge" title="Есть предупреждения">⚠️</span>` : ''}</h3>
                 <span class="due-pill ${badge.cls}">${escapeHtml(badge.text)}</span>
               </div>
               <div class="dog-breed">${escapeHtml(dog.breed || 'Порода не указана')}</div>
@@ -1104,6 +1174,20 @@ function renderRemindersTab() {
 }
 
 // Stats Tab
+// Клиенты, у которых следующий визит (явный или по интервалу) уже просрочен
+function buildOverdueClients() {
+  const today = todayISO();
+  return state.dogs
+    .map((d) => {
+      const next = getEffectiveNextVisit(d);
+      if (!next || next >= today) return null;
+      const diff = diffDaysFromToday(next);
+      return { dog: d, overdueDays: Math.abs(diff) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.overdueDays - a.overdueDays);
+}
+
 function renderStatsTab() {
   const container = $('statsContent');
   const period = state.statsPeriod || 'month';
@@ -1139,6 +1223,17 @@ function renderStatsTab() {
     }
   }
   const topProcs = Object.entries(procCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  // Клиентская аналитика
+  const totalDogs = state.dogs.length;
+  const ninetyDaysAgo = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const activeClients = state.dogs.filter((d) =>
+    state.visits.some((v) => v.dogId === d.id && (v.date || '') >= ninetyDaysAgo)
+  ).length;
+  const repeatClients = state.dogs.filter(
+    (d) => state.visits.filter((v) => v.dogId === d.id).length >= 2
+  ).length;
+  const overdueClients = buildOverdueClients();
 
   const segBtns = [
     ['month', 'Месяц'],
@@ -1186,12 +1281,70 @@ function renderStatsTab() {
           : '<p class="dog-breed">Пока нет записанных визитов.</p>'
       }
     </div>
+
+    <h3 class="section-heading">Клиенты</h3>
+    <div class="stat-grid">
+      <div class="stat-box">
+        <div class="stat-val">${totalDogs}</div>
+        <div class="stat-label">Всего клиентов</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${activeClients}</div>
+        <div class="stat-label">Приходили за 90 дн.</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${overdueClients.length}</div>
+        <div class="stat-label">Просрочили визит</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${totalDogs ? Math.round((repeatClients / totalDogs) * 100) : 0}%</div>
+        <div class="stat-label">Повторных (2+ визита)</div>
+      </div>
+    </div>
+
+    <div class="dossier-card">
+      <div class="dossier-card-title"><span>Пора напомнить о визите</span></div>
+      ${
+        overdueClients.length
+          ? overdueClients
+              .map(
+                ({ dog, overdueDays }) => `
+            <div class="visit-item">
+              <div class="visit-top">
+                <span><strong>${escapeHtml(dog.name)}</strong> • ${overdueDays} ${pluralize(overdueDays, 'день', 'дня', 'дней')} просрочки</span>
+              </div>
+              <div class="dog-owner-line">👤 ${escapeHtml(dog.ownerName || 'Хозяин')}${dog.ownerPhone ? ` • ${escapeHtml(dog.ownerPhone)}` : ''}</div>
+              <div class="contact-actions">
+                ${normalizePhoneDigits(dog.ownerPhone) ? `<a class="contact-btn" href="https://wa.me/${normalizePhoneDigits(dog.ownerPhone)}?text=${encodeURIComponent(buildReminderMessage(dog))}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
+                ${normalizePhoneDigits(dog.ownerPhone) ? `<button type="button" class="contact-btn max-copy-btn" data-max-dog-id="${dog.id}">✉️ МАКС</button>` : ''}
+                <button type="button" class="contact-btn remind-share-btn" data-remind-dog-id="${dog.id}">📅 Напомнить</button>
+              </div>
+            </div>`
+              )
+              .join('')
+          : '<p class="dog-breed">Все клиенты в графике — просрочек нет.</p>'
+      }
+    </div>
   `;
 
   container.querySelectorAll('.seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.statsPeriod = btn.dataset.period;
       renderStatsTab();
+    });
+  });
+
+  container.querySelectorAll('.max-copy-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dog = state.dogs.find((d) => d.id === btn.dataset.maxDogId);
+      if (dog) openMaxContact(dog);
+    });
+  });
+
+  container.querySelectorAll('.remind-share-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dog = state.dogs.find((d) => d.id === btn.dataset.remindDogId);
+      if (dog) shareReminder(dog);
     });
   });
 }
