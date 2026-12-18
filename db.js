@@ -120,11 +120,12 @@ async function normalizePhotosInRecord(record) {
 }
 
 export async function exportAllData() {
-  const [dogs, visits, customTags, customProcs] = await Promise.all([
+  const [dogs, visits, customTags, customProcs, scheduleDays] = await Promise.all([
     getAllDogs(),
     getAllVisits(),
     getSetting('customBehaviorTags', []),
-    getSetting('customProcedures', [])
+    getSetting('customProcedures', []),
+    getSetting('scheduleDays', {})
   ]);
   const normDogs = await Promise.all(dogs.map(normalizePhotosInRecord));
   const normVisits = await Promise.all(visits.map(normalizePhotosInRecord));
@@ -135,7 +136,8 @@ export async function exportAllData() {
     dogs: normDogs,
     visits: normVisits,
     customBehaviorTags: customTags,
-    customProcedures: customProcs
+    customProcedures: customProcs,
+    scheduleDays: scheduleDays && typeof scheduleDays === 'object' ? scheduleDays : {}
   };
 }
 
@@ -166,6 +168,9 @@ export async function importAllData(data, replace = false) {
     }
     if (Array.isArray(data.customProcedures)) {
       settingsStore.put({ key: 'customProcedures', value: data.customProcedures });
+    }
+    if (data.scheduleDays && typeof data.scheduleDays === 'object') {
+      settingsStore.put({ key: 'scheduleDays', value: data.scheduleDays });
     }
 
     tx.oncomplete = () => {

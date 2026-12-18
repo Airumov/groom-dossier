@@ -1283,3 +1283,242 @@ button.contact-btn {
 .warn-badge {
   font-size: 0.95rem;
 }
+
+
+/* ===================== График ===================== */
+.schedule-seg-wrap {
+  margin: 0 16px 12px;
+}
+
+.sched-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sched-title {
+  text-align: center;
+}
+
+.sched-date {
+  font-weight: 750;
+  font-size: 1.05rem;
+}
+
+.sched-weekday {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.sched-nav {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: none;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sched-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sched-chip {
+  border: none;
+  border-radius: 20px;
+  padding: 8px 14px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sched-chip.active {
+  background: var(--sage);
+  color: #fff;
+}
+
+.sched-chip.sched-import-chip {
+  margin-left: auto;
+}
+
+.sched-ribbon {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+}
+
+.sched-ribbon-chip {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 18px;
+  padding: 7px 12px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sched-ribbon-chip.active {
+  background: var(--sage-soft);
+  color: var(--sage);
+  border-color: var(--sage-soft);
+}
+
+.slot-card {
+  display: flex;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.slot-time {
+  font-weight: 750;
+  min-width: 52px;
+  color: var(--sage);
+}
+
+.slot-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.slot-note {
+  font-size: 0.92rem;
+  white-space: pre-wrap;
+}
+
+.slot-free {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.slot-usernote {
+  font-size: 0.85rem;
+  color: var(--warn);
+}
+
+.slot-dayoff {
+  opacity: 0.55;
+}
+
+.sched-dayoff-banner {
+  margin-bottom: 12px;
+}
+
+.sched-dog-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 12px;
+  padding: 8px 12px;
+  background: var(--sage-soft);
+  color: var(--sage);
+  cursor: pointer;
+}
+
+.plate-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--sage);
+}
+
+.plate-meta {
+  font-size: 0.82rem;
+  color: var(--sage);
+  opacity: 0.85;
+}
+
+.plate-secondary {
+  opacity: 0.75;
+}
+
+.slot-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.slot-del {
+  color: var(--danger);
+}
+
+.bind-dog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+
+.bind-dog-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bind-dog-row.current {
+  border-color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.bind-dog-name {
+  font-weight: 700;
+}
+
+.bind-dog-meta {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.sched-preview {
+  margin-top: 10px;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#bindDogSearch {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.95rem;
+}

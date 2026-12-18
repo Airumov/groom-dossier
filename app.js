@@ -73,7 +73,12 @@ const state = {
   selectedTags: [],
   selectedProcedures: [],
   selectedWarnings: [],
-  statsPeriod: 'month'
+  statsPeriod: 'month',
+  scheduleDays: {},
+  scheduleView: 'schedule',
+  scheduleDate: null,
+  slotDraft: null,
+  bindSlot: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -276,6 +281,9 @@ async function loadAll() {
   state.visits = visits.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   state.customTags = Array.isArray(customTags) ? customTags : [];
   state.customProcedures = Array.isArray(customProcs) ? customProcs : [];
+  const schedule = await getSetting('scheduleDays', {});
+  state.scheduleDays = schedule && typeof schedule === 'object' ? schedule : {};
+  if (!state.scheduleDate) state.scheduleDate = todayISO();
   renderAll();
 }
 
@@ -285,6 +293,7 @@ function renderAll() {
   updateBackupBanner();
   renderDogsList();
   renderRemindersTab();
+  renderScheduleView();
   renderStatsTab();
   renderSettingsTab();
   if (state.currentDossierDogId && !$('dossierModal').classList.contains('hidden')) {
@@ -852,7 +861,7 @@ function updatePhotoPreview(photoData) {
   }
 }
 
-function openDogForm(dog = null) {
+function openDogForm(dog = null, prefill = {}) {
   $('dogForm').reset();
   $('dogIdInput').value = dog ? dog.id : '';
   $('dogFormTitle').textContent = dog ? 'Редактировать досье' : 'Новый питомец';
@@ -866,7 +875,7 @@ function openDogForm(dog = null) {
   renderWarningsPicker();
   $('dogGenderInput').value = dog?.gender || '';
   $('ownerNameInput').value = dog?.ownerName || '';
-  $('ownerPhoneInput').value = dog?.ownerPhone || '';
+  $('ownerPhoneInput').value = dog?.ownerPhone || (!dog && prefill.phone) || '';
   $('ownerMessengerInput').value = dog?.ownerMessenger || '';
   $('behaviorNotesInput').value = dog?.behaviorNotes || '';
   $('groomingPrefsInput').value = dog?.groomingPrefs || '';
@@ -983,14 +992,14 @@ function renderVisitPhotosGrid() {
   if (label) label.textContent = `📷 Добавить фото (ещё ${Math.max(0, MAX_VISIT_PHOTOS - state.draftVisitPhotos.length)})`;
 }
 
-function openVisitForm(dogId, visit = null) {
+function openVisitForm(dogId, visit = null, prefill = {}) {
   $('visitForm').reset();
   $('visitIdInput').value = visit ? visit.id : '';
   $('visitDogIdInput').value = dogId;
   updateVisitWarningBanner(dogId);
   $('visitFormTitle').textContent = visit ? 'Редактировать визит' : 'Новый визит';
-  $('visitDateInput').value = visit?.date || todayISO();
-  $('visitPriceInput').value = visit?.price || '';
+  $('visitDateInput').value = visit?.date || prefill.date || todayISO();
+  $('visitPriceInput').value = visit?.price || prefill.price || '';
   $('visitNotesInput').value = visit?.notes || '';
   $('updateNextVisitCheck').checked = !visit;
 
@@ -1365,6 +1374,646 @@ async function exportBackupToFile() {
   if (state.activeTab === 'settings') renderSettingsTab();
 }
 
+// ===================== ГРАФИК (расписание на день) =====================
+
+const MONTH_STEMS = [
+  ['декабр', 12], ['ноябр', 11], ['октябр', 10], ['сентябр', 9], ['август', 8],
+  ['июл', 7], ['июн', 6], ['май', 5], ['апрел', 4], ['март', 3], ['феврал', 2], ['январ', 1]
+];
+const WEEKDAYS_FULL_RU = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+const WEEKDAYS_SHORT_RU = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const MONTH_NAMES_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function findMonthStem(word) {
+  const w = String(word || '').toLowerCase();
+  for (const [stem, num] of MONTH_STEMS) {
+    if (w.startsWith(stem)) return num;
+  }
+  return null;
+}
+
+// Ключ телефона для сопоставления: 8902... → 7902..., 10-значный мобильный → 7 + номер
+function phoneKey(phone) {
+  let d = normalizePhoneDigits(phone);
+  if (d.length === 10 && (d.startsWith('9') || d.startsWith('8'))) d = '7' + d;
+  return d;
+}
+
+function tryParseDateHeader(line) {
+  const l = String(line || '').toLowerCase();
+  const nowD = new Date(`${todayISO()}T00:00:00`);
+  let day = null;
+  let month = null;
+  let explicitYear = null;
+
+  // числовой формат: 17.12 / 17.12.2026 (только день целиком; без года и при дне <= 12
+  // неоднозначно с временем HH.MM — такое считаем временем)
+  const num = l.match(/^(\d{1,2})[.\/](\d{1,2})(?:[.\/](\d{2,4}))?(?:\s+[а-яё]+)?$/);
+  if (num) {
+    day = parseInt(num[1], 10);
+    month = parseInt(num[2], 10);
+    if (num[3]) explicitYear = parseInt(num[3].length === 2 ? `20${num[3]}` : num[3], 10);
+    if (!explicitYear && day <= 12) return null;
+  } else {
+    // «17 декабря», «24 ДЕКАБРЯ, ЧЕТВЕРГ», «4 января»
+    const m = l.match(/(\d{1,2})\s+([а-яё]+)/);
+    if (m) {
+      const stem = findMonthStem(m[2]);
+      if (stem) {
+        day = parseInt(m[1], 10);
+        month = stem;
+      }
+    }
+    if (!month) {
+      // «четверг 17 декабря»
+      const m2 = l.match(/([а-яё]+)\s+(\d{1,2})\s+([а-яё]+)/);
+      if (m2) {
+        const stem2 = findMonthStem(m2[3]);
+        if (stem2) {
+          day = parseInt(m2[2], 10);
+          month = stem2;
+        }
+      }
+    }
+  }
+
+  if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  let year = nowD.getFullYear();
+  if (explicitYear) year = explicitYear;
+  else if (nowD.getMonth() - (month - 1) >= 6) year += 1;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function extractSlotFields(text) {
+  let raw = String(text || '');
+  let phone = '';
+  let price = null;
+  const pm = raw.match(/(?<![\dа-яёa-zA-Z])(\+?\d[\d\s\-\(\)!]{7,18}\d[!+]*)/);
+  if (pm) {
+    const cand = pm[1].replace(/[!+\s]+$/, '');
+    const digits = normalizePhoneDigits(cand);
+    if (digits.length === 10 || digits.length === 11) {
+      phone = digits;
+      raw = (raw.slice(0, pm.index) + raw.slice(pm.index + pm[1].length)).trim();
+    }
+  }
+  const prm = raw.match(/(\d[\d\s]{0,6})\s*(?:руб[а-яё]*\.?|₽|р(?![а-яё]))/i);
+  if (prm) {
+    const val = parseInt(prm[1].replace(/\s/g, ''), 10);
+    if (val >= 100 && val <= 100000) {
+      price = val;
+      raw = (raw.slice(0, prm.index) + raw.slice(prm.index + prm[0].length)).trim();
+    }
+  }
+  raw = raw.replace(/\s{2,}/g, ' ').trim();
+  raw = raw.replace(/[\s,;:\-–—]+$/, '').trim();
+  return { rawText: raw, phone, price };
+}
+
+// Автопоиск собак для слота: сначала по телефону, затем по кличке (>= 3 симв.)
+// с уточнением по породе, если нашлось несколько тёзок.
+function matchSlotDogs(rawText, note, phone) {
+  const text = `${rawText || ''} ${note || ''}`.toLowerCase();
+  if (phone) {
+    const key = phoneKey(phone);
+    if (key.length >= 10) {
+      const byPhone = state.dogs.filter((d) => d.ownerPhone && phoneKey(d.ownerPhone) === key);
+      if (byPhone.length) {
+        const named = byPhone.find((d) => {
+          const name = (d.name || '').toLowerCase().trim();
+          return name.length >= 3 && text.includes(name);
+        });
+        return { matched: byPhone, primary: named || byPhone[0], method: 'phone' };
+      }
+    }
+  }
+  const byName = state.dogs.filter((d) => {
+    const name = (d.name || '').toLowerCase().trim();
+    return name.length >= 3 && text.includes(name);
+  });
+  if (byName.length <= 1) return { matched: byName, primary: byName[0] || null, method: 'name' };
+  const withBreed = byName.filter((d) => {
+    const breed = (d.breed || '').toLowerCase().trim();
+    if (!breed) return false;
+    return breed.split(/[\s,\-]+/).some((w) => w.length >= 3 && text.includes(w));
+  });
+  const matched = withBreed.length ? withBreed : byName;
+  return { matched, primary: matched[0], method: 'name' };
+}
+
+function dogHasAttention(dog) {
+  if (dog?.warnings && dog.warnings.length) return true;
+  return (dog?.behaviorTags || []).some((t) => ['danger', 'warn'].includes(getTagType(t)));
+}
+
+function makeSlot(time, initialText) {
+  const slot = {
+    id: uid('slot'),
+    time,
+    rawText: '',
+    note: '',
+    phone: '',
+    price: null,
+    dogId: null,
+    matchedDogIds: []
+  };
+  slot.__text = initialText || '';
+  const f = extractSlotFields(slot.__text);
+  slot.rawText = f.rawText;
+  slot.phone = f.phone;
+  slot.price = f.price;
+  return slot;
+}
+
+// Разбор текста расписания из мессенджера. Возвращает { days, dayCount, slotCount }.
+function parseScheduleText(text) {
+  const days = {};
+  const ensureDay = (date) => {
+    if (!days[date]) days[date] = { isDayOff: false, slots: [] };
+    return days[date];
+  };
+  let curDay = null;
+  let curSlot = null;
+  const lines = String(text || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const dh = tryParseDateHeader(line);
+    if (dh) {
+      curDay = ensureDay(dh);
+      if (/выходн/i.test(line)) curDay.isDayOff = true;
+      curSlot = null;
+      // дата и время в одной строке: «4 января 10:00 Кто-то»
+      const monthIdx = line.toLowerCase().search(/[а-яё]/);
+      if (monthIdx >= 0) {
+        const tail = line.slice(monthIdx);
+        const tmatch = tail.match(/(\d{1,2})[.:](\d{2})(?!\d)/);
+        if (tmatch) {
+          const rest = tail.slice(tmatch.index + tmatch[0].length).replace(/^[\s,\-–—:;]+/, '').trim();
+          curSlot = makeSlot(`${String(Math.min(parseInt(tmatch[1], 10), 23)).padStart(2, '0')}:${tmatch[2]}`, rest);
+          curDay.slots.push(curSlot);
+        }
+      }
+      continue;
+    }
+    if (/выходн/i.test(line)) {
+      if (curDay) curDay.isDayOff = true;
+      continue;
+    }
+    const tm = line.match(/^(\d{1,2})[.:](\d{2})(?!\d)/);
+    if (tm) {
+      if (!curDay) curDay = ensureDay(todayISO());
+      const hh = Math.min(parseInt(tm[1], 10), 23);
+      const rest = line.slice(tm[0].length).replace(/^[\s,\-–—:;]+/, '').trim();
+      curSlot = makeSlot(`${String(hh).padStart(2, '0')}:${tm[2]}`, rest);
+      curDay.slots.push(curSlot);
+      continue;
+    }
+    if (curSlot) {
+      curSlot.__text = curSlot.__text ? `${curSlot.__text} ${line}` : line;
+      const f = extractSlotFields(curSlot.__text);
+      curSlot.rawText = f.rawText;
+      if (f.phone) curSlot.phone = f.phone;
+      if (f.price) curSlot.price = f.price;
+      continue;
+    }
+    // строки до первой даты/времени игнорируем
+  }
+  for (const day of Object.values(days)) {
+    for (const slot of day.slots) {
+      delete slot.__text;
+      const { matched, primary } = matchSlotDogs(slot.rawText, slot.note, slot.phone);
+      slot.dogId = primary ? primary.id : null;
+      slot.matchedDogIds = matched.map((d) => d.id);
+    }
+  }
+  return {
+    days,
+    dayCount: Object.keys(days).length,
+    slotCount: Object.values(days).reduce((a, d) => a + d.slots.length, 0)
+  };
+}
+
+async function saveScheduleDays() {
+  await setSetting('scheduleDays', state.scheduleDays);
+  bumpBackupChanges();
+}
+
+// Переключатель «График / Напоминания» внутри таба «Визиты»
+function applyRemindersMode() {
+  const isSchedule = state.scheduleView !== 'reminders';
+  const seg = $('scheduleSeg');
+  if (seg) {
+    seg.querySelectorAll('.seg-btn').forEach((b) =>
+      b.classList.toggle('active', (b.dataset.schedView === 'schedule') === isSchedule)
+    );
+  }
+  $('scheduleView').classList.toggle('hidden', !isSchedule);
+  $('remindersContent').classList.toggle('hidden', isSchedule);
+  const search = $('remindersSearch');
+  if (search) search.classList.toggle('hidden', isSchedule);
+}
+
+function shiftDate(dateStr, delta) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatScheduleDate(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  const yearSuffix = d.getFullYear() === new Date().getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTH_NAMES_GEN[d.getMonth()]}${yearSuffix}`;
+}
+
+function shortDayLabel(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  return `${WEEKDAYS_SHORT_RU[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getScheduleRibbonDates() {
+  const today = todayISO();
+  const dates = Object.keys(state.scheduleDays)
+    .filter((d) => d >= today && d <= shiftDate(today, 21))
+    .sort();
+  if (!dates.includes(today)) dates.unshift(today);
+  if (state.scheduleDate && !dates.includes(state.scheduleDate)) {
+    dates.push(state.scheduleDate);
+    dates.sort();
+  }
+  return dates;
+}
+
+function slotDogPlate(dog, secondary = false) {
+  const att = dogHasAttention(dog);
+  return `
+    <button type="button" class="sched-dog-plate ${secondary ? 'plate-secondary' : ''}" data-act="dog-plate" data-dog-id="${dog.id}">
+      <span class="plate-name">${escapeHtml(dog.name)}${att ? ' ⚠️' : ''}</span>
+      <span class="plate-meta">${escapeHtml([dog.breed, dog.ownerName].filter(Boolean).join(' • '))}</span>
+    </button>`;
+}
+
+function renderSlotCard(date, slot, isDayOff) {
+  let primary = null;
+  if (slot.dogId) primary = state.dogs.find((x) => x.id === slot.dogId) || null;
+  let extras = (slot.matchedDogIds || [])
+    .filter((id) => id !== primary?.id)
+    .map((id) => state.dogs.find((x) => x.id === id))
+    .filter(Boolean);
+  if (!primary) {
+    const live = matchSlotDogs(slot.rawText, slot.note, slot.phone);
+    if (live.matched.length) {
+      primary = live.primary || live.matched[0];
+      extras = live.matched.filter((d) => d.id !== primary.id);
+    }
+  }
+  const free = !slot.rawText && !slot.note && !primary;
+  const noteLine = slot.rawText || slot.note || (free ? '' : '');
+  return `
+    <div class="slot-card ${isDayOff ? 'slot-dayoff' : ''}">
+      <div class="slot-time">${escapeHtml(slot.time || '')}</div>
+      <div class="slot-body">
+        ${noteLine ? `<div class="slot-note">${escapeHtml(noteLine)}</div>` : `<div class="slot-note slot-free">Свободно</div>`}
+        ${slot.note && slot.note !== slot.rawText && slot.rawText ? `<div class="slot-note slot-usernote">${escapeHtml(slot.note)}</div>` : ''}
+        ${primary ? slotDogPlate(primary) : `<button type="button" class="btn btn-secondary btn-sm" data-act="slot-adddog" data-date="${date}" data-slot-id="${slot.id}">+ В базу</button>`}
+        ${extras.map((d) => slotDogPlate(d, true)).join('')}
+        <div class="slot-actions">
+          ${primary ? `<button type="button" class="btn btn-primary btn-sm" data-act="slot-visit" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${primary.id}">+ Визит</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-act="slot-bind" data-date="${date}" data-slot-id="${slot.id}">🐕 ${primary ? 'Сменить' : 'Привязать'}</button>
+          <button type="button" class="btn-icon-ghost" data-act="slot-edit" data-date="${date}" data-slot-id="${slot.id}" aria-label="Изменить слот">✎</button>
+          <button type="button" class="btn-icon-ghost slot-del" data-act="slot-del" data-date="${date}" data-slot-id="${slot.id}" aria-label="Удалить слот">✕</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderScheduleView() {
+  applyRemindersMode();
+  const container = $('scheduleView');
+  if (!container) return;
+  if (!state.scheduleDate) state.scheduleDate = todayISO();
+  const date = state.scheduleDate;
+  const day = state.scheduleDays[date];
+  const selDate = new Date(`${date}T00:00:00`);
+  const weekday = WEEKDAYS_FULL_RU[selDate.getDay()];
+  const ribbon = getScheduleRibbonDates();
+
+  let body;
+  if (!day || (!day.slots.length && !day.isDayOff)) {
+    body = `
+      <div class="empty-state">
+        <div class="empty-emoji">🗓</div>
+        <h2 class="empty-title">На этот день графика нет</h2>
+        <p class="dog-breed">Вставь расписание из мессенджера — даты, время и клички распознаются сами.</p>
+        <button type="button" class="btn btn-primary" data-act="sched-import">📋 Вставить график</button>
+        <button type="button" class="btn btn-secondary" data-act="sched-addslot" style="margin-top:8px;">+ Слот вручную</button>
+      </div>`;
+  } else {
+    body = `
+      ${day.isDayOff ? '<div class="warning-banner sched-dayoff-banner"><div class="warning-banner-title">🏖 Выходной</div></div>' : ''}
+      ${
+        day.slots.length
+          ? `<div class="sched-slots">${day.slots
+              .map((s) => renderSlotCard(date, s, day.isDayOff))
+              .join('')}</div>`
+          : ''
+      }
+      <button type="button" class="btn btn-secondary" data-act="sched-addslot">+ Слот</button>`;
+  }
+
+  container.innerHTML = `
+    <div class="sched-header">
+      <button type="button" class="sched-nav" data-act="sched-prev" aria-label="Предыдущий день">‹</button>
+      <div class="sched-title">
+        <div class="sched-date">${escapeHtml(formatScheduleDate(date))}</div>
+        <div class="sched-weekday">${weekday}</div>
+      </div>
+      <button type="button" class="sched-nav" data-act="sched-next" aria-label="Следующий день">›</button>
+    </div>
+
+    <div class="sched-quick">
+      <button type="button" class="sched-chip ${date === todayISO() ? 'active' : ''}" data-act="sched-today">Сегодня</button>
+      <button type="button" class="sched-chip ${date === shiftDate(todayISO(), 1) ? 'active' : ''}" data-act="sched-tomorrow">Завтра</button>
+      <button type="button" class="sched-chip ${day?.isDayOff ? 'active' : ''}" data-act="sched-dayoff">🏖 Выходной</button>
+      <button type="button" class="sched-chip sched-import-chip" data-act="sched-import">📋 Вставить график</button>
+    </div>
+
+    <div class="sched-ribbon">
+      ${ribbon
+        .map(
+          (d) =>
+            `<button type="button" class="sched-ribbon-chip ${d === date ? 'active' : ''}" data-act="sched-date" data-date="${d}">${escapeHtml(shortDayLabel(d))}</button>`
+        )
+        .join('')}
+    </div>
+
+    ${body}`;
+}
+
+function openScheduleImport() {
+  $('scheduleImportInput').value = '';
+  $('scheduleImportPreview').innerHTML = '';
+  openLayer('scheduleImportModal');
+}
+
+function updateScheduleImportPreview() {
+  const parsed = parseScheduleText($('scheduleImportInput').value);
+  const entries = Object.keys(parsed.days).sort();
+  $('scheduleImportPreview').innerHTML = entries.length
+    ? entries
+        .map((d) => {
+          const day = parsed.days[d];
+          const label = day.isDayOff
+            ? 'выходной'
+            : `${day.slots.length} ${pluralize(day.slots.length, 'слот', 'слота', 'слотов')}`;
+          return `<div class="sched-preview-line">🗓 ${escapeHtml(formatScheduleDate(d))} — ${label}</div>`;
+        })
+        .join('')
+    : '<div class="sched-preview-line">Даты не распознаны — проверь формат (17 декабря, 11:00 ...)</div>';
+}
+
+async function handleScheduleImport() {
+  const parsed = parseScheduleText($('scheduleImportInput').value);
+  const dates = Object.keys(parsed.days);
+  if (!dates.length) {
+    showToast('Не распознал ни одной даты — проверь текст');
+    return;
+  }
+  const days = { ...state.scheduleDays };
+  for (const date of dates) {
+    const fresh = parsed.days[date];
+    const prev = days[date];
+    if (!prev) {
+      days[date] = fresh;
+      continue;
+    }
+    // Перезаписываем присланный день, сохраняя ручные привязки по совпадающему времени
+    const prevByTime = new Map((prev.slots || []).map((s) => [s.time, s]));
+    days[date] = {
+      isDayOff: fresh.isDayOff,
+      slots: fresh.slots.map((s) => {
+        const old = prevByTime.get(s.time);
+        return old
+          ? {
+              ...s,
+              dogId: old.dogId || s.dogId,
+              matchedDogIds: old.matchedDogIds && old.matchedDogIds.length ? old.matchedDogIds : s.matchedDogIds,
+              note: old.note || ''
+            }
+          : s;
+      })
+    };
+  }
+  state.scheduleDays = days;
+  await saveScheduleDays();
+  const totalSlots = parsed.slotCount;
+  showToast(`График обновлён: ${parsed.dayCount} ${pluralize(parsed.dayCount, 'день', 'дня', 'дней')}, ${totalSlots} ${pluralize(totalSlots, 'слот', 'слота', 'слотов')}`);
+  uiCloseLayer('scheduleImportModal');
+  const near = dates.filter((d) => d >= todayISO()).sort();
+  state.scheduleDate = near[0] || dates.sort()[0];
+  state.scheduleView = 'schedule';
+  applyRemindersMode();
+  renderScheduleView();
+}
+
+function openSlotForm(date, slot = null) {
+  state.slotDraft = { date, slotId: slot ? slot.id : null };
+  $('slotFormTitle').textContent = slot ? 'Изменить слот' : 'Новый слот';
+  $('slotTimeInput').value = slot ? slot.time || '' : '';
+  $('slotNoteInput').value = slot ? slot.note || slot.rawText || '' : '';
+  $('slotPhoneInput').value = slot && slot.phone ? `+${phoneKey(slot.phone)}` : '';
+  $('slotPriceInput').value = slot && slot.price != null ? slot.price : '';
+  openLayer('slotFormModal');
+}
+
+async function handleSaveSlot() {
+  const time = $('slotTimeInput').value;
+  if (!time) {
+    showToast('Укажите время слота');
+    return;
+  }
+  const phoneDigits = normalizePhoneDigits($('slotPhoneInput').value.trim());
+  const phone = phoneDigits.length >= 10 && phoneDigits.length <= 11 ? phoneDigits : '';
+  const note = $('slotNoteInput').value.trim();
+  const priceVal = $('slotPriceInput').value;
+  const price = priceVal ? Number(priceVal) : null;
+  const draft = state.slotDraft || {};
+  const date = draft.date || state.scheduleDate;
+  if (!date) {
+    uiCloseLayer('slotFormModal');
+    return;
+  }
+  if (!state.scheduleDays[date]) state.scheduleDays[date] = { isDayOff: false, slots: [] };
+  if (draft.slotId) {
+    const slot = state.scheduleDays[date].slots.find((s) => s.id === draft.slotId);
+    if (!slot) {
+      uiCloseLayer('slotFormModal');
+      return;
+    }
+    slot.time = time;
+    slot.note = note;
+    slot.phone = phone;
+    slot.price = price;
+  } else {
+    const { matched, primary } = matchSlotDogs('', note, phone);
+    state.scheduleDays[date].slots.push({
+      id: uid('slot'),
+      time,
+      rawText: '',
+      note,
+      phone,
+      price,
+      dogId: primary ? primary.id : null,
+      matchedDogIds: matched.map((d) => d.id)
+    });
+  }
+  await saveScheduleDays();
+  uiCloseLayer('slotFormModal');
+  renderScheduleView();
+}
+
+async function deleteSlot(date, slotId) {
+  const day = state.scheduleDays[date];
+  if (!day) return;
+  if (!confirm('Удалить слот из графика?')) return;
+  day.slots = day.slots.filter((s) => s.id !== slotId);
+  if (!day.slots.length && !day.isDayOff) delete state.scheduleDays[date];
+  await saveScheduleDays();
+  renderScheduleView();
+}
+
+async function toggleDayOff(date) {
+  if (!date) return;
+  if (!state.scheduleDays[date]) state.scheduleDays[date] = { isDayOff: false, slots: [] };
+  const day = state.scheduleDays[date];
+  day.isDayOff = !day.isDayOff;
+  if (!day.isDayOff && !day.slots.length) delete state.scheduleDays[date];
+  await saveScheduleDays();
+  renderScheduleView();
+}
+
+function openBindDogModal(date, slotId) {
+  state.bindSlot = { date, slotId };
+  $('bindDogSearch').value = '';
+  renderBindDogList();
+  openLayer('bindDogModal');
+}
+
+function renderBindDogList() {
+  const q = ($('bindDogSearch').value || '').toLowerCase().trim();
+  const slot = state.scheduleDays[state.bindSlot?.date]?.slots.find((s) => s.id === state.bindSlot?.slotId);
+  const list = state.dogs
+    .filter((d) => {
+      if (!q) return true;
+      const hay = `${d.name} ${d.breed || ''} ${d.ownerName || ''} ${d.ownerPhone || ''}`.toLowerCase();
+      return hay.includes(q);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  $('bindDogList').innerHTML = `
+    <button type="button" class="bind-dog-row ${slot && !slot.dogId ? 'current' : ''}" data-bind-dog-id="">
+      <span class="bind-dog-name">— Не привязывать</span>
+    </button>
+    ${list
+      .map(
+        (d) => `
+      <button type="button" class="bind-dog-row ${slot?.dogId === d.id ? 'current' : ''}" data-bind-dog-id="${d.id}">
+        <span class="bind-dog-name">${escapeHtml(d.name)}${dogHasAttention(d) ? ' ⚠️' : ''}</span>
+        <span class="bind-dog-meta">${escapeHtml([d.breed, d.ownerName].filter(Boolean).join(' • '))}</span>
+      </button>`
+      )
+      .join('')}`;
+}
+
+function handleBindDogClick(e) {
+  const row = e.target.closest('[data-bind-dog-id]');
+  if (!row) return;
+  const { date, slotId } = state.bindSlot || {};
+  const slot = state.scheduleDays[date]?.slots.find((s) => s.id === slotId);
+  if (!slot) {
+    uiCloseLayer('bindDogModal');
+    return;
+  }
+  const dogId = row.dataset.bindDogId || null;
+  slot.dogId = dogId;
+  slot.matchedDogIds = dogId ? [dogId] : [];
+  saveScheduleDays();
+  uiCloseLayer('bindDogModal');
+  renderScheduleView();
+  showToast(dogId ? 'Собака привязана' : 'Привязка снята');
+}
+
+function handleScheduleClick(e) {
+  const btn = e.target.closest('[data-act]');
+  if (!btn || !$('scheduleView').contains(btn)) return;
+  const act = btn.dataset.act;
+  if (act === 'sched-prev') {
+    state.scheduleDate = shiftDate(state.scheduleDate, -1);
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-next') {
+    state.scheduleDate = shiftDate(state.scheduleDate, 1);
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-today') {
+    state.scheduleDate = todayISO();
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-tomorrow') {
+    state.scheduleDate = shiftDate(todayISO(), 1);
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-date') {
+    state.scheduleDate = btn.dataset.date || state.scheduleDate;
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-import') {
+    openScheduleImport();
+    return;
+  }
+  if (act === 'sched-dayoff') {
+    toggleDayOff(state.scheduleDate);
+    return;
+  }
+  if (act === 'sched-addslot') {
+    openSlotForm(state.scheduleDate, null);
+    return;
+  }
+  const date = btn.dataset.date || state.scheduleDate;
+  const day = state.scheduleDays[date];
+  const slot = day?.slots.find((s) => s.id === btn.dataset.slotId);
+  if (act === 'slot-del' && slot) {
+    deleteSlot(date, btn.dataset.slotId);
+    return;
+  }
+  if (act === 'slot-edit' && slot) {
+    openSlotForm(date, slot);
+    return;
+  }
+  if (act === 'slot-bind' && slot) {
+    openBindDogModal(date, btn.dataset.slotId);
+    return;
+  }
+  if (act === 'slot-adddog' && slot) {
+    openDogForm(null, {
+      phone: slot.phone ? `+${phoneKey(slot.phone)}` : '',
+      note: [slot.rawText, slot.note].filter(Boolean).join(' ')
+    });
+    return;
+  }
+  if (act === 'dog-plate') {
+    openDossier(btn.dataset.dogId);
+    return;
+  }
+  if (act === 'slot-visit' && slot) {
+    openVisitForm(btn.dataset.dogId || slot.dogId, null, { date, price: slot.price });
+  }
+}
+
 // Settings / Backup Tab
 function renderSettingsTab() {
   const backupState = getBackupState();
@@ -1543,6 +2192,23 @@ function setupEvents() {
     $('clearVisitsSearchBtn').classList.add('hidden');
     renderRemindersTab();
   });
+
+  // === График ===
+  $('scheduleSeg').querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.scheduleView = btn.dataset.schedView;
+      applyRemindersMode();
+    });
+  });
+  $('scheduleView').addEventListener('click', handleScheduleClick);
+  $('scheduleImportInput').addEventListener('input', updateScheduleImportPreview);
+  $('scheduleImportCloseBtn').addEventListener('click', () => uiCloseLayer('scheduleImportModal'));
+  $('scheduleImportSaveBtn').addEventListener('click', handleScheduleImport);
+  $('slotFormCloseBtn').addEventListener('click', () => uiCloseLayer('slotFormModal'));
+  $('slotFormSaveBtn').addEventListener('click', handleSaveSlot);
+  $('bindDogCloseBtn').addEventListener('click', () => uiCloseLayer('bindDogModal'));
+  $('bindDogSearch').addEventListener('input', renderBindDogList);
+  $('bindDogList').addEventListener('click', handleBindDogClick);
 
   // Filters
   $('filterBar').querySelectorAll('.filter-chip').forEach((chip) => {
