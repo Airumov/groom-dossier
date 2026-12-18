@@ -333,6 +333,84 @@ function formatDateTimeRu(ts) {
   return `${dd}.${mm}.${d.getFullYear()} в ${hh}:${mi}`;
 }
 
+// --- Напоминание клиенту: текст + .ics-файл следующего визита ---
+function buildReminderMessage(dog) {
+  const ownerPart = dog.ownerName ? `${dog.ownerName}, ` : '';
+  const namePart = dog.name || 'питомца';
+  const lastVisit = state.visits
+    .filter((v) => v.dogId === dog.id)
+    .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const lastPart = lastVisit ? ` Последний визит: ${formatDateRu(lastVisit.date)}.` : '';
+  const nextPart = dog.nextVisitDate ? ` Предлагаемая дата: ${formatDateRu(dog.nextVisitDate)}.` : '';
+  return `${ownerPart}пора записать ${namePart} на груминг 🐾${lastPart}${nextPart} Напишите, какое время удобно, — подберём.`;
+}
+
+function icsEscape(str) {
+  return String(str || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+}
+
+function buildVisitIcs(dog, dateISO) {
+  const stamp = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//GroomDossier//RU',
+    'BEGIN:VEVENT',
+    `UID:groom-${dog.id}-${dateISO}@groomdossier`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${dateISO.replace(/-/g, '')}`,
+    `SUMMARY:${icsEscape(`Груминг: ${dog.name}`)}`,
+    `DESCRIPTION:${icsEscape(
+      `Напоминание о груминге. Хозяин: ${dog.ownerName || '-'}${dog.ownerPhone ? `, тел. ${dog.ownerPhone}` : ''}`
+    )}`,
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ];
+  return lines.join('\r\n');
+}
+
+// Поделиться напоминанием: сначала пытаемся отправить .ics + текст через
+// системный лист (там доступен и МАКС, если он умеет принимать файлы),
+// иначе — только текст, иначе — копируем в буфер обмена.
+async function shareReminder(dog) {
+  const message = buildReminderMessage(dog);
+  const nextDate = dog.nextVisitDate || getEffectiveNextVisit(dog);
+  try {
+    if (navigator.canShare && nextDate) {
+      const safeName = String(dog.name || 'dog').replace(/\s+/g, '_');
+      const icsBlob = new Blob([buildVisitIcs(dog, nextDate)], { type: 'text/calendar' });
+      const file = new File([icsBlob], `grooming-${safeName}-${nextDate}.ics`, { type: 'text/calendar' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text: message, title: 'Груминг' });
+        return;
+      }
+    }
+    if (navigator.share) {
+      await navigator.share({ text: message, title: 'Груминг' });
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return; // пользователь закрыл лист
+  }
+  try {
+    await navigator.clipboard.writeText(message);
+    showToast('Текст напоминания скопирован');
+  } catch (err) {
+    showToast(message);
+  }
+}
+
+// МАКС: диплинка по номеру телефона у мессенджера нет. Копируем текст напоминания
+// и открываем веб-версию, где клиент находится поиском по номеру.
+async function openMaxContact(dog) {
+  const message = buildReminderMessage(dog);
+  try {
+    await navigator.clipboard.writeText(message);
+  } catch (err) {}
+  window.open('https://web.max.ru', '_blank', 'noopener');
+  showToast('Текст скопирован. В МАКС найдите клиента по номеру');
+}
+
 function updateRemindersBadge() {
   const urgentCount = state.dogs.filter((d) => {
     const b = getDueInfoForDog(d);
@@ -496,6 +574,7 @@ function renderDossier(dogId) {
 
   const phoneDigits = normalizePhoneDigits(dog.ownerPhone);
   const tgHandle = (dog.ownerMessenger || '').trim().replace(/^@/, '');
+  const reminderText = buildReminderMessage(dog);
 
   const tagsHtml = (dog.behaviorTags || []).length
     ? dog.behaviorTags.map((t) => `<span class="tag tag-${getTagType(t)}">${escapeHtml(t)}</span>`).join('')
@@ -541,8 +620,10 @@ function renderDossier(dogId) {
       ${dog.ownerMessenger ? `<p class="info-text" style="margin-top:2px;color:var(--text-muted)">${escapeHtml(dog.ownerMessenger)}</p>` : ''}
       <div class="contact-actions">
         ${phoneDigits ? `<a class="contact-btn call" href="tel:+${phoneDigits}">📞 Позвонить</a>` : ''}
-        ${phoneDigits ? `<a class="contact-btn" href="https://wa.me/${phoneDigits}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
-        ${tgHandle ? `<a class="contact-btn" href="https://t.me/${encodeURIComponent(tgHandle)}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
+        ${phoneDigits ? `<a class="contact-btn" href="https://wa.me/${phoneDigits}${reminderText ? `?text=${encodeURIComponent(reminderText)}` : ''}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
+        ${tgHandle ? `<a class="contact-btn" href="https://t.me/${encodeURIComponent(tgHandle)}${reminderText ? `?text=${encodeURIComponent(reminderText)}` : ''}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
+        ${phoneDigits ? `<button type="button" class="contact-btn" id="maxContactBtn">✉️ МАКС</button>` : ''}
+        <button type="button" class="contact-btn" id="remindClientBtn">📅 Напомнить</button>
       </div>
     </div>
 
@@ -600,6 +681,12 @@ function renderDossier(dogId) {
   });
 
   $('addVisitFromDossierBtn').addEventListener('click', () => openVisitForm(dog.id));
+
+  const maxBtn = $('maxContactBtn');
+  if (maxBtn) maxBtn.addEventListener('click', () => openMaxContact(dog));
+
+  const remindBtn = $('remindClientBtn');
+  if (remindBtn) remindBtn.addEventListener('click', () => shareReminder(dog));
 
   $('dossierBody').querySelectorAll('.visit-edit').forEach((btn) => {
     btn.addEventListener('click', () => {
