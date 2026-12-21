@@ -1016,8 +1016,9 @@ function openVisitForm(dogId, visit = null, prefill = {}) {
   $('visitNotesInput').value = visit?.notes || '';
   $('updateNextVisitCheck').checked = !visit;
 
-  const procs = visit?.procedures || ['Комплекс'];
-  state.selectedProcedures = [...procs];
+  const procs = [...(visit?.procedures || ['Комплекс'])];
+  if (prefill.ozone && !visit && !procs.includes('Озоновая ванна')) procs.push('Озоновая ванна');
+  state.selectedProcedures = procs;
   $('visitCustomProcInput').value = '';
 
   state.draftVisitPhotos = [...(visit?.photos || [])];
@@ -1485,8 +1486,12 @@ function extractSlotFields(text) {
 
 // Автопоиск собак для слота: сначала по телефону, затем по кличке (>= 3 симв.)
 // с уточнением по породе, если нашлось несколько тёзок.
+// «Озон» — стоп-слово: это услуга (озоновая ванна), а не кличка, в матчинге собак не участвует.
+const OZONE_RE = /(?:^|[\s,.;:!?()])озон(?:$|[\s,.;:!?()])/i;
+const OZONE_RE_G = /(?:^|[\s,.;:!?()])озон(?:$|[\s,.;:!?()])/gi;
+
 function matchSlotDogs(rawText, note, phone) {
-  const text = `${rawText || ''} ${note || ''}`.toLowerCase();
+  const text = `${rawText || ''} ${note || ''}`.replace(OZONE_RE_G, ' ').toLowerCase();
   if (phone) {
     const key = phoneKey(phone);
     if (key.length >= 10) {
@@ -1596,6 +1601,7 @@ function parseScheduleText(text) {
   for (const day of Object.values(days)) {
     for (const slot of day.slots) {
       delete slot.__text;
+      slot.hasOzone = OZONE_RE.test(`${slot.rawText || ''} ${slot.note || ''}`);
       const { matched, method } = matchSlotDogs(slot.rawText, slot.note, slot.phone);
       if (method === 'phone') {
         slot.confirmedDogIds = matched.map((d) => d.id);
@@ -1629,6 +1635,9 @@ function normalizeScheduleSlots() {
       if (!Array.isArray(slot.suggestedDogIds)) {
         slot.suggestedDogIds = (Array.isArray(slot.matchedDogIds) ? slot.matchedDogIds : [])
           .filter((id) => !slot.confirmedDogIds.includes(id));
+      }
+      if (typeof slot.hasOzone !== 'boolean') {
+        slot.hasOzone = OZONE_RE.test(`${slot.rawText || ''} ${slot.note || ''}`);
       }
       slot.dogId = slot.confirmedDogIds[0] || null;
       delete slot.matchedDogIds;
@@ -1686,24 +1695,51 @@ function getScheduleRibbonDates() {
   return dates;
 }
 
+function plateAvatarHtml(dog, cls = '') {
+  const klass = cls ? `plate-ava ${cls}` : 'plate-ava';
+  if (dog.photo) return `<img class="${klass}" src="${dog.photo}" alt="">`;
+  return `<span class="${klass} plate-ava-ph">🐕</span>`;
+}
+
+// Детали для различения тёзок: Порода • Хозяин • тел. XXXX (последние 4 цифры телефона)
+function slotDogDetails(dog) {
+  const parts = [];
+  if (dog.breed) parts.push(dog.breed);
+  if (dog.ownerName) parts.push(dog.ownerName);
+  const ph = dog.ownerPhone ? String(dog.ownerPhone).replace(/\D/g, '') : '';
+  if (ph.length >= 4) parts.push(`тел. ${ph.slice(-4)}`);
+  return parts.join(' • ');
+}
+
 function confirmedPlateHtml(date, slot, dog) {
   const att = dogHasAttention(dog);
   const meta = `${dog.breed || ''}${dog.ownerName ? ` (${dog.ownerName})` : ''}`.trim();
   return `
     <div class="sched-dog-plate plate-confirmed" data-act="dog-plate" data-dog-id="${dog.id}" title="Открыть досье">
-      <span class="plate-name">${escapeHtml(dog.name)}${att ? ' ⚠️' : ''}</span>
-      ${meta ? `<span class="plate-meta">${escapeHtml(meta)}</span>` : ''}
-      <span class="plate-x" data-act="plate-unbind" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Отвязать">×</span>
+      ${plateAvatarHtml(dog, 'ava-sm')}
+      <span class="plate-text">
+        <span class="plate-name">${escapeHtml(dog.name)}${att ? ' ⚠️' : ''}</span>
+        ${meta ? `<span class="plate-detail">${escapeHtml(meta)}</span>` : ''}
+      </span>
+      <span class="plate-x" data-act="plate-unbind" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Отвязать">✕</span>
     </div>`;
 }
 
 function suggestedPlateHtml(date, slot, dog) {
+  const details = slotDogDetails(dog);
   return `
     <div class="sched-dog-suggest" title="Возможная привязка по кличке">
-      <span class="plate-name">Возможно: ${escapeHtml(dog.name)}</span>
-      ${dog.ownerName ? `<span class="plate-meta">(${escapeHtml(dog.ownerName)})</span>` : ''}
-      <span class="plate-mini yes" data-act="plate-confirm" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Подтвердить">✓</span>
-      <span class="plate-mini no" data-act="plate-reject" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Убрать">×</span>
+      <button type="button" class="dog-plate-left" data-act="dog-plate" data-dog-id="${dog.id}" title="Открыть досье">
+        ${plateAvatarHtml(dog)}
+        <span class="dog-plate-text">
+          <span class="plate-name">Возможно: ${escapeHtml(dog.name)}</span>
+          ${details ? `<span class="plate-detail">${escapeHtml(details)}</span>` : ''}
+        </span>
+      </button>
+      <span class="dog-plate-actions">
+        <button type="button" class="plate-btn plate-yes" data-act="plate-confirm" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Подтвердить привязку">✓</button>
+        <button type="button" class="plate-btn plate-no" data-act="plate-reject" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Убрать">✕</button>
+      </span>
     </div>`;
 }
 
@@ -1738,6 +1774,7 @@ function renderSlotCard(date, slot, isDayOff) {
       <div class="slot-row">
         <span class="slot-time">${escapeHtml(slot.time || '')}</span>
         <div class="slot-text ${free ? 'slot-free-text' : ''}">${noteLine ? escapeHtml(noteLine) : 'Свободно'}</div>
+        ${slot.hasOzone ? '<span class="ozone-badge" title="В записи есть озоновая ванна">🫧 Озоновая ванна</span>' : ''}
         <div class="slot-icons">
           <button type="button" class="slot-icon-btn" data-act="slot-edit" data-date="${date}" data-slot-id="${slot.id}" aria-label="Изменить слот">✏️</button>
           <button type="button" class="slot-icon-btn slot-del" data-act="slot-del" data-date="${date}" data-slot-id="${slot.id}" aria-label="Удалить слот">✕</button>
@@ -1842,6 +1879,7 @@ function mergeScheduleDay(prev, fresh) {
       const old = prevByTime.get(s.time);
       if (!old) return s;
       if (old.note) s.note = old.note;
+      s.hasOzone = OZONE_RE.test(`${s.rawText || ''} ${s.note || ''}`);
       const oldConfirmed = (Array.isArray(old.confirmedDogIds) ? old.confirmedDogIds : [])
         .filter((id) => state.dogs.some((d) => d.id === id));
       if (!oldConfirmed.length) return s;
@@ -1928,6 +1966,7 @@ async function handleSaveSlot() {
     slot.note = note;
     slot.phone = phone;
     slot.price = price;
+    slot.hasOzone = OZONE_RE.test(`${slot.rawText || ''} ${note}`);
   } else {
     const { matched, method } = matchSlotDogs('', note, phone);
     const isPhoneMatch = method === 'phone';
@@ -1938,6 +1977,7 @@ async function handleSaveSlot() {
       note,
       phone,
       price,
+      hasOzone: OZONE_RE.test(note),
       dogId: isPhoneMatch ? matched[0]?.id || null : null,
       confirmedDogIds: isPhoneMatch ? matched.map((d) => d.id) : [],
       suggestedDogIds: isPhoneMatch ? [] : matched.map((d) => d.id)
@@ -2125,7 +2165,7 @@ function handleScheduleClick(e) {
     return;
   }
   if (act === 'slot-visit' && slot) {
-    openVisitForm(btn.dataset.dogId || slot.dogId, null, { date, price: slot.price });
+    openVisitForm(btn.dataset.dogId || slot.dogId, null, { date, price: slot.price, ozone: slot.hasOzone === true });
   }
 }
 
