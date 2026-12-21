@@ -78,7 +78,8 @@ const state = {
   scheduleView: 'schedule',
   scheduleDate: null,
   slotDraft: null,
-  bindSlot: null
+  bindSlot: null,
+  slotBindAfterCreate: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -283,6 +284,7 @@ async function loadAll() {
   state.customProcedures = Array.isArray(customProcs) ? customProcs : [];
   const schedule = await getSetting('scheduleDays', {});
   state.scheduleDays = schedule && typeof schedule === 'object' ? schedule : {};
+  normalizeScheduleSlots();
   if (!state.scheduleDate) state.scheduleDate = todayISO();
   renderAll();
 }
@@ -863,6 +865,7 @@ function updatePhotoPreview(photoData) {
 
 function openDogForm(dog = null, prefill = {}) {
   $('dogForm').reset();
+  state.slotBindAfterCreate = (!dog && prefill.slotRef) || null;
   $('dogIdInput').value = dog ? dog.id : '';
   $('dogFormTitle').textContent = dog ? 'Редактировать досье' : 'Новый питомец';
 
@@ -930,6 +933,16 @@ async function handleSaveDog() {
   };
 
   await saveDog(dog);
+  if (state.slotBindAfterCreate && !existing) {
+    const ref = state.slotBindAfterCreate;
+    const slot = state.scheduleDays[ref.date]?.slots.find((s) => s.id === ref.slotId);
+    if (slot && !slot.confirmedDogIds.includes(dog.id)) {
+      slot.confirmedDogIds.push(dog.id);
+      slot.dogId = slot.confirmedDogIds[0] || null;
+      await saveScheduleDays();
+    }
+  }
+  state.slotBindAfterCreate = null;
   bumpBackupChanges();
   uiCloseLayer('dogFormModal');
   showToast(existing ? 'Досье обновлено' : 'Питомец добавлен');
@@ -1515,7 +1528,8 @@ function makeSlot(time, initialText) {
     phone: '',
     price: null,
     dogId: null,
-    matchedDogIds: []
+    confirmedDogIds: [],
+    suggestedDogIds: []
   };
   slot.__text = initialText || '';
   const f = extractSlotFields(slot.__text);
@@ -1582,9 +1596,20 @@ function parseScheduleText(text) {
   for (const day of Object.values(days)) {
     for (const slot of day.slots) {
       delete slot.__text;
-      const { matched, primary } = matchSlotDogs(slot.rawText, slot.note, slot.phone);
-      slot.dogId = primary ? primary.id : null;
-      slot.matchedDogIds = matched.map((d) => d.id);
+      const { matched, method } = matchSlotDogs(slot.rawText, slot.note, slot.phone);
+      if (method === 'phone') {
+        slot.confirmedDogIds = matched.map((d) => d.id);
+        slot.suggestedDogIds = [];
+        slot.dogId = slot.confirmedDogIds[0] || null;
+      } else if (matched.length) {
+        slot.confirmedDogIds = [];
+        slot.suggestedDogIds = matched.map((d) => d.id);
+        slot.dogId = null;
+      } else {
+        slot.confirmedDogIds = [];
+        slot.suggestedDogIds = [];
+        slot.dogId = null;
+      }
     }
   }
   return {
@@ -1592,6 +1617,23 @@ function parseScheduleText(text) {
     dayCount: Object.keys(days).length,
     slotCount: Object.values(days).reduce((a, d) => a + d.slots.length, 0)
   };
+}
+
+// Обратная совместимость: старые слоты (dogId/matchedDogIds) -> confirmedDogIds/suggestedDogIds
+function normalizeScheduleSlots() {
+  for (const day of Object.values(state.scheduleDays)) {
+    for (const slot of day.slots || []) {
+      if (!Array.isArray(slot.confirmedDogIds)) {
+        slot.confirmedDogIds = slot.dogId ? [slot.dogId] : [];
+      }
+      if (!Array.isArray(slot.suggestedDogIds)) {
+        slot.suggestedDogIds = (Array.isArray(slot.matchedDogIds) ? slot.matchedDogIds : [])
+          .filter((id) => !slot.confirmedDogIds.includes(id));
+      }
+      slot.dogId = slot.confirmedDogIds[0] || null;
+      delete slot.matchedDogIds;
+    }
+  }
 }
 
 async function saveScheduleDays() {
@@ -1644,46 +1686,64 @@ function getScheduleRibbonDates() {
   return dates;
 }
 
-function slotDogPlate(dog, secondary = false) {
+function confirmedPlateHtml(date, slot, dog) {
   const att = dogHasAttention(dog);
+  const meta = `${dog.breed || ''}${dog.ownerName ? ` (${dog.ownerName})` : ''}`.trim();
   return `
-    <button type="button" class="sched-dog-plate ${secondary ? 'plate-secondary' : ''}" data-act="dog-plate" data-dog-id="${dog.id}">
+    <div class="sched-dog-plate plate-confirmed" data-act="dog-plate" data-dog-id="${dog.id}" title="Открыть досье">
       <span class="plate-name">${escapeHtml(dog.name)}${att ? ' ⚠️' : ''}</span>
-      <span class="plate-meta">${escapeHtml([dog.breed, dog.ownerName].filter(Boolean).join(' • '))}</span>
-    </button>`;
+      ${meta ? `<span class="plate-meta">${escapeHtml(meta)}</span>` : ''}
+      <span class="plate-x" data-act="plate-unbind" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Отвязать">×</span>
+    </div>`;
+}
+
+function suggestedPlateHtml(date, slot, dog) {
+  return `
+    <div class="sched-dog-suggest" title="Возможная привязка по кличке">
+      <span class="plate-name">Возможно: ${escapeHtml(dog.name)}</span>
+      ${dog.ownerName ? `<span class="plate-meta">(${escapeHtml(dog.ownerName)})</span>` : ''}
+      <span class="plate-mini yes" data-act="plate-confirm" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Подтвердить">✓</span>
+      <span class="plate-mini no" data-act="plate-reject" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${dog.id}" title="Убрать">×</span>
+    </div>`;
 }
 
 function renderSlotCard(date, slot, isDayOff) {
-  let primary = null;
-  if (slot.dogId) primary = state.dogs.find((x) => x.id === slot.dogId) || null;
-  let extras = (slot.matchedDogIds || [])
-    .filter((id) => id !== primary?.id)
+  const confirmed = (slot.confirmedDogIds || [])
     .map((id) => state.dogs.find((x) => x.id === id))
     .filter(Boolean);
-  if (!primary) {
-    const live = matchSlotDogs(slot.rawText, slot.note, slot.phone);
-    if (live.matched.length) {
-      primary = live.primary || live.matched[0];
-      extras = live.matched.filter((d) => d.id !== primary.id);
-    }
-  }
-  const free = !slot.rawText && !slot.note && !primary;
-  const noteLine = slot.rawText || slot.note || (free ? '' : '');
+  const suggested = (slot.suggestedDogIds || [])
+    .filter((id) => !slot.confirmedDogIds.includes(id))
+    .map((id) => state.dogs.find((x) => x.id === id))
+    .filter(Boolean);
+  const primaryId = confirmed[0] ? confirmed[0].id : null;
+  const noteLine = slot.rawText || slot.note || '';
+  const free = !noteLine && !confirmed.length;
+  const plates = confirmed
+    .map((d) => confirmedPlateHtml(date, slot, d))
+    .concat(suggested.map((d) => suggestedPlateHtml(date, slot, d)));
+  const platesRow = plates.length
+    ? `
+        ${plates.join('')}
+        <div class="slot-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-act="slot-visit" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${primaryId || ''}">+ Визит</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="slot-bind" data-date="${date}" data-slot-id="${slot.id}" title="Привязать ещё">🐕</button>
+        </div>`
+    : `
+        <div class="slot-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-act="slot-adddog" data-date="${date}" data-slot-id="${slot.id}">+ В базу</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="slot-bind" data-date="${date}" data-slot-id="${slot.id}">🐕 Привязать</button>
+        </div>`;
   return `
     <div class="slot-card ${isDayOff ? 'slot-dayoff' : ''}">
-      <div class="slot-time">${escapeHtml(slot.time || '')}</div>
-      <div class="slot-body">
-        ${noteLine ? `<div class="slot-note">${escapeHtml(noteLine)}</div>` : `<div class="slot-note slot-free">Свободно</div>`}
-        ${slot.note && slot.note !== slot.rawText && slot.rawText ? `<div class="slot-note slot-usernote">${escapeHtml(slot.note)}</div>` : ''}
-        ${primary ? slotDogPlate(primary) : `<button type="button" class="btn btn-secondary btn-sm" data-act="slot-adddog" data-date="${date}" data-slot-id="${slot.id}">+ В базу</button>`}
-        ${extras.map((d) => slotDogPlate(d, true)).join('')}
-        <div class="slot-actions">
-          ${primary ? `<button type="button" class="btn btn-primary btn-sm" data-act="slot-visit" data-date="${date}" data-slot-id="${slot.id}" data-dog-id="${primary.id}">+ Визит</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-sm" data-act="slot-bind" data-date="${date}" data-slot-id="${slot.id}">🐕 ${primary ? 'Сменить' : 'Привязать'}</button>
-          <button type="button" class="btn-icon-ghost" data-act="slot-edit" data-date="${date}" data-slot-id="${slot.id}" aria-label="Изменить слот">✎</button>
-          <button type="button" class="btn-icon-ghost slot-del" data-act="slot-del" data-date="${date}" data-slot-id="${slot.id}" aria-label="Удалить слот">✕</button>
+      <div class="slot-row">
+        <span class="slot-time">${escapeHtml(slot.time || '')}</span>
+        <div class="slot-text ${free ? 'slot-free-text' : ''}">${noteLine ? escapeHtml(noteLine) : 'Свободно'}</div>
+        <div class="slot-icons">
+          <button type="button" class="slot-icon-btn" data-act="slot-edit" data-date="${date}" data-slot-id="${slot.id}" aria-label="Изменить слот">✏️</button>
+          <button type="button" class="slot-icon-btn slot-del" data-act="slot-del" data-date="${date}" data-slot-id="${slot.id}" aria-label="Удалить слот">✕</button>
         </div>
       </div>
+      <div class="slot-plates">${platesRow}</div>
     </div>`;
 }
 
@@ -1697,6 +1757,7 @@ function renderScheduleView() {
   const selDate = new Date(`${date}T00:00:00`);
   const weekday = WEEKDAYS_FULL_RU[selDate.getDay()];
   const ribbon = getScheduleRibbonDates();
+  const dayoffChip = `<button type="button" class="sched-dayoff-chip ${day?.isDayOff ? 'active' : ''}" data-act="sched-dayoff">🏖 Выходной</button>`;
 
   let body;
   if (!day || (!day.slots.length && !day.isDayOff)) {
@@ -1710,7 +1771,6 @@ function renderScheduleView() {
       </div>`;
   } else {
     body = `
-      ${day.isDayOff ? '<div class="warning-banner sched-dayoff-banner"><div class="warning-banner-title">🏖 Выходной</div></div>' : ''}
       ${
         day.slots.length
           ? `<div class="sched-slots">${day.slots
@@ -1726,7 +1786,7 @@ function renderScheduleView() {
       <button type="button" class="sched-nav" data-act="sched-prev" aria-label="Предыдущий день">‹</button>
       <div class="sched-title">
         <div class="sched-date">${escapeHtml(formatScheduleDate(date))}</div>
-        <div class="sched-weekday">${weekday}</div>
+        <div class="sched-weekday">${weekday} ${dayoffChip}</div>
       </div>
       <button type="button" class="sched-nav" data-act="sched-next" aria-label="Следующий день">›</button>
     </div>
@@ -1734,7 +1794,6 @@ function renderScheduleView() {
     <div class="sched-quick">
       <button type="button" class="sched-chip ${date === todayISO() ? 'active' : ''}" data-act="sched-today">Сегодня</button>
       <button type="button" class="sched-chip ${date === shiftDate(todayISO(), 1) ? 'active' : ''}" data-act="sched-tomorrow">Завтра</button>
-      <button type="button" class="sched-chip ${day?.isDayOff ? 'active' : ''}" data-act="sched-dayoff">🏖 Выходной</button>
       <button type="button" class="sched-chip sched-import-chip" data-act="sched-import">📋 Вставить график</button>
     </div>
 
@@ -1772,6 +1831,36 @@ function updateScheduleImportPreview() {
     : '<div class="sched-preview-line">Даты не распознаны — проверь формат (17 декабря, 11:00 ...)</div>';
 }
 
+// Повторный импорт: день полностью перезаписывается распарсенным (без дублей по времени).
+// Даты, которых нет в новом тексте, остаются без изменений. Ручные привязки (confirmedDogIds)
+// переносятся со старого слота, если время совпало и совпадает текст записи или основная кличка.
+function mergeScheduleDay(prev, fresh) {
+  const prevByTime = new Map((prev.slots || []).map((s) => [s.time, s]));
+  return {
+    isDayOff: fresh.isDayOff,
+    slots: fresh.slots.map((s) => {
+      const old = prevByTime.get(s.time);
+      if (!old) return s;
+      if (old.note) s.note = old.note;
+      const oldConfirmed = (Array.isArray(old.confirmedDogIds) ? old.confirmedDogIds : [])
+        .filter((id) => state.dogs.some((d) => d.id === id));
+      if (!oldConfirmed.length) return s;
+      const oldDog = state.dogs.find((d) => d.id === oldConfirmed[0]);
+      const textsEqual = (old.rawText || '') === (s.rawText || '');
+      const oldName = (oldDog?.name || '').toLowerCase().trim();
+      const nameInNew = oldName.length >= 3 && (s.rawText || '').toLowerCase().includes(oldName);
+      const samePrimary = (s.confirmedDogIds || [])[0] === oldConfirmed[0];
+      if (!textsEqual && !nameInNew && !samePrimary) return s;
+      const merged = new Set(oldConfirmed);
+      for (const id of s.confirmedDogIds || []) merged.add(id);
+      s.confirmedDogIds = Array.from(merged);
+      s.dogId = s.confirmedDogIds[0] || null;
+      s.suggestedDogIds = (s.suggestedDogIds || []).filter((id) => !s.confirmedDogIds.includes(id));
+      return s;
+    })
+  };
+}
+
 async function handleScheduleImport() {
   const parsed = parseScheduleText($('scheduleImportInput').value);
   const dates = Object.keys(parsed.days);
@@ -1787,22 +1876,7 @@ async function handleScheduleImport() {
       days[date] = fresh;
       continue;
     }
-    // Перезаписываем присланный день, сохраняя ручные привязки по совпадающему времени
-    const prevByTime = new Map((prev.slots || []).map((s) => [s.time, s]));
-    days[date] = {
-      isDayOff: fresh.isDayOff,
-      slots: fresh.slots.map((s) => {
-        const old = prevByTime.get(s.time);
-        return old
-          ? {
-              ...s,
-              dogId: old.dogId || s.dogId,
-              matchedDogIds: old.matchedDogIds && old.matchedDogIds.length ? old.matchedDogIds : s.matchedDogIds,
-              note: old.note || ''
-            }
-          : s;
-      })
-    };
+    days[date] = mergeScheduleDay(prev, fresh);
   }
   state.scheduleDays = days;
   await saveScheduleDays();
@@ -1855,7 +1929,8 @@ async function handleSaveSlot() {
     slot.phone = phone;
     slot.price = price;
   } else {
-    const { matched, primary } = matchSlotDogs('', note, phone);
+    const { matched, method } = matchSlotDogs('', note, phone);
+    const isPhoneMatch = method === 'phone';
     state.scheduleDays[date].slots.push({
       id: uid('slot'),
       time,
@@ -1863,8 +1938,9 @@ async function handleSaveSlot() {
       note,
       phone,
       price,
-      dogId: primary ? primary.id : null,
-      matchedDogIds: matched.map((d) => d.id)
+      dogId: isPhoneMatch ? matched[0]?.id || null : null,
+      confirmedDogIds: isPhoneMatch ? matched.map((d) => d.id) : [],
+      suggestedDogIds: isPhoneMatch ? [] : matched.map((d) => d.id)
     });
   }
   await saveScheduleDays();
@@ -1916,7 +1992,7 @@ function renderBindDogList() {
     ${list
       .map(
         (d) => `
-      <button type="button" class="bind-dog-row ${slot?.dogId === d.id ? 'current' : ''}" data-bind-dog-id="${d.id}">
+      <button type="button" class="bind-dog-row ${slot?.confirmedDogIds?.includes(d.id) ? 'current' : ''}" data-bind-dog-id="${d.id}">
         <span class="bind-dog-name">${escapeHtml(d.name)}${dogHasAttention(d) ? ' ⚠️' : ''}</span>
         <span class="bind-dog-meta">${escapeHtml([d.breed, d.ownerName].filter(Boolean).join(' • '))}</span>
       </button>`
@@ -1934,17 +2010,29 @@ function handleBindDogClick(e) {
     return;
   }
   const dogId = row.dataset.bindDogId || null;
-  slot.dogId = dogId;
-  slot.matchedDogIds = dogId ? [dogId] : [];
+  if (!dogId) {
+    slot.confirmedDogIds = [];
+    slot.suggestedDogIds = [];
+    slot.dogId = null;
+    saveScheduleDays();
+    uiCloseLayer('bindDogModal');
+    renderScheduleView();
+    showToast('Привязка снята');
+    return;
+  }
+  if (!slot.confirmedDogIds.includes(dogId)) slot.confirmedDogIds.push(dogId);
+  slot.suggestedDogIds = (slot.suggestedDogIds || []).filter((id) => id !== dogId);
+  slot.dogId = slot.confirmedDogIds[0] || null;
   saveScheduleDays();
   uiCloseLayer('bindDogModal');
   renderScheduleView();
-  showToast(dogId ? 'Собака привязана' : 'Привязка снята');
+  showToast('Собака привязана');
 }
 
 function handleScheduleClick(e) {
   const btn = e.target.closest('[data-act]');
   if (!btn || !$('scheduleView').contains(btn)) return;
+  e.stopPropagation();
   const act = btn.dataset.act;
   if (act === 'sched-prev') {
     state.scheduleDate = shiftDate(state.scheduleDate, -1);
@@ -2001,12 +2089,39 @@ function handleScheduleClick(e) {
   if (act === 'slot-adddog' && slot) {
     openDogForm(null, {
       phone: slot.phone ? `+${phoneKey(slot.phone)}` : '',
-      note: [slot.rawText, slot.note].filter(Boolean).join(' ')
+      note: [slot.rawText, slot.note].filter(Boolean).join(' '),
+      slotRef: { date, slotId: slot.id }
     });
     return;
   }
   if (act === 'dog-plate') {
     openDossier(btn.dataset.dogId);
+    return;
+  }
+  if (act === 'plate-unbind' && slot) {
+    const dogId = btn.dataset.dogId;
+    slot.confirmedDogIds = (slot.confirmedDogIds || []).filter((id) => id !== dogId);
+    slot.dogId = slot.confirmedDogIds[0] || null;
+    saveScheduleDays();
+    renderScheduleView();
+    showToast('Собака отвязана');
+    return;
+  }
+  if (act === 'plate-confirm' && slot) {
+    const dogId = btn.dataset.dogId;
+    slot.suggestedDogIds = (slot.suggestedDogIds || []).filter((id) => id !== dogId);
+    if (!slot.confirmedDogIds.includes(dogId)) slot.confirmedDogIds.push(dogId);
+    slot.dogId = slot.confirmedDogIds[0] || null;
+    saveScheduleDays();
+    renderScheduleView();
+    showToast('Привязка подтверждена');
+    return;
+  }
+  if (act === 'plate-reject' && slot) {
+    const dogId = btn.dataset.dogId;
+    slot.suggestedDogIds = (slot.suggestedDogIds || []).filter((id) => id !== dogId);
+    saveScheduleDays();
+    renderScheduleView();
     return;
   }
   if (act === 'slot-visit' && slot) {
