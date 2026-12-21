@@ -1371,27 +1371,41 @@ button.contact-btn {
   margin-left: auto;
 }
 
-.sched-week {
-  display: flex;
-  align-items: stretch;
+.sched-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
   gap: 4px;
   margin-bottom: 10px;
 }
 
-.sched-week-nav {
-  width: 26px;
-  height: auto;
-  min-height: 52px;
-  border-radius: 10px;
-  font-size: 1.1rem;
-  padding: 0;
+@keyframes schedWeekNext {
+  from {
+    opacity: 0.15;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
-.sched-week-grid {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
+@keyframes schedWeekPrev {
+  from {
+    opacity: 0.15;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sched-week-grid.slide-next {
+  animation: schedWeekNext 0.22s ease-out;
+}
+
+.sched-week-grid.slide-prev {
+  animation: schedWeekPrev 0.22s ease-out;
 }
 
 .sched-day-cell {

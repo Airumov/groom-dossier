@@ -1821,11 +1821,38 @@ function renderScheduleWeekGrid(date) {
     })
     .join('');
   return `
-    <div class="sched-week">
-      <button type="button" class="sched-nav sched-week-nav" data-act="sched-week-prev" aria-label="Предыдущая неделя">‹</button>
-      <div class="sched-week-grid">${cells}</div>
-      <button type="button" class="sched-nav sched-week-nav" data-act="sched-week-next" aria-label="Следующая неделя">›</button>
-    </div>`;
+    <div class="sched-week-grid" id="schedWeekGrid">${cells}</div>`;
+}
+
+// Свайп-карусель недель: влево — следующая неделя (+7 дней), вправо — предыдущая (-7).
+// Тап без сдвига не перехватывается — выбор дня остаётся на обычном click.
+function bindScheduleWeekSwipe() {
+  const grid = $('schedWeekGrid');
+  if (!grid) return;
+  let startX = 0;
+  let startY = 0;
+  let active = false;
+  grid.addEventListener('touchstart', (e) => {
+    if (!e.touches.length) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    active = true;
+  }, { passive: true });
+  grid.addEventListener('touchend', (e) => {
+    if (!active) return;
+    active = false;
+    const touch = e.changedTouches && e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      const dir = dx < 0 ? 1 : -1;
+      state.scheduleDate = shiftDate(state.scheduleDate, dir * 7);
+      renderScheduleView();
+      const fresh = $('schedWeekGrid');
+      if (fresh) fresh.classList.add(dir > 0 ? 'slide-next' : 'slide-prev');
+    }
+  }, { passive: true });
 }
 
 function plateAvatarHtml(dog, cls = '') {
@@ -1969,6 +1996,7 @@ function renderScheduleView() {
     ${renderScheduleWeekGrid(date)}
 
     ${body}`;
+  bindScheduleWeekSwipe();
 }
 
 function openScheduleImport() {
@@ -2206,16 +2234,6 @@ function handleScheduleClick(e) {
   }
   if (act === 'sched-next') {
     state.scheduleDate = shiftDate(state.scheduleDate, 1);
-    renderScheduleView();
-    return;
-  }
-  if (act === 'sched-week-prev') {
-    state.scheduleDate = shiftDate(date, -7);
-    renderScheduleView();
-    return;
-  }
-  if (act === 'sched-week-next') {
-    state.scheduleDate = shiftDate(date, 7);
     renderScheduleView();
     return;
   }
