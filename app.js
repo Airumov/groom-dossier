@@ -869,8 +869,8 @@ function openDogForm(dog = null, prefill = {}) {
   $('dogIdInput').value = dog ? dog.id : '';
   $('dogFormTitle').textContent = dog ? 'Редактировать досье' : 'Новый питомец';
 
-  $('dogNameInput').value = dog?.name || '';
-  $('dogBreedInput').value = dog?.breed || '';
+  $('dogNameInput').value = dog?.name || (!dog && prefill.name) || '';
+  $('dogBreedInput').value = dog?.breed || (!dog && prefill.breed) || '';
   $('dogWeightInput').value = dog?.weight || '';
   $('dogAgeInput').value = dog?.age || '';
   $('dogBirthDateInput').value = dog?.birthDate || '';
@@ -937,6 +937,7 @@ async function handleSaveDog() {
     const ref = state.slotBindAfterCreate;
     const slot = state.scheduleDays[ref.date]?.slots.find((s) => s.id === ref.slotId);
     if (slot && !slot.confirmedDogIds.includes(dog.id)) {
+      slot.suggestedDogIds = (slot.suggestedDogIds || []).filter((id) => id !== dog.id);
       slot.confirmedDogIds.push(dog.id);
       slot.dogId = slot.confirmedDogIds[0] || null;
       await saveScheduleDays();
@@ -1486,6 +1487,88 @@ function extractSlotFields(text) {
 
 // Автопоиск собак для слота: сначала по телефону, затем по кличке (>= 3 симв.)
 // с уточнением по породе, если нашлось несколько тёзок.
+// Словарь частых пород и их словоформ: автозаполнение карточки из слота графика
+const BREED_ALIASES = [
+  ['йорк', 'Йоркширский терьер'],
+  ['шпиц', 'Шпиц'],
+  ['мальтезе', 'Мальтезе'],
+  ['пудель', 'Пудель'],
+  ['мальтипу', 'Мальтипу'],
+  ['хаски', 'Хаски'],
+  ['самоед', 'Самоед'],
+  ['бишон', 'Бишон фризе'],
+  ['цверг', 'Цвергшнауцер'],
+  ['джек рассел', 'Джек-рассел-терьер'],
+  ['акита', 'Акита'],
+  ['чау', 'Чау-чау'],
+  ['хохлатая', 'Китайская хохлатая'],
+  ['корги', 'Корги'],
+  ['чихуахуа', 'Чихуахуа'],
+  ['такса', 'Такса'],
+  ['мопс', 'Мопс'],
+  ['гриффон', 'Гриффон'],
+  ['болонка', 'Болонка']
+];
+
+function formatPhonePretty(digits) {
+  const d = normalizePhoneDigits(digits);
+  if (d.length === 11) return `+${d[0]} (${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9)}`;
+  if (d.length === 10) return `+7 (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6, 8)}-${d.slice(8)}`;
+  return String(digits || '').trim();
+}
+
+// Автозаполнение новой карточки из слота: кличка, порода, телефон.
+// Из текста убираются телефон, цена, «озон», скобки-пометки, «напомнить…» и найденная порода.
+function extractDogDraftFromSlot(slot) {
+  const cleaned = `${slot?.rawText || ''} ${slot?.note || ''}`
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(OZONE_RE_G, ' ')
+    .replace(/напомн[а-яё]*/gi, ' ')
+    .toLowerCase();
+  const words = cleaned.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const findBreed = (pairs) => {
+    for (const [alias, canon] of pairs) {
+      if (alias.includes(' ')) {
+        if (cleaned.includes(alias)) return { canon, word: '' };
+      } else {
+        // короткие алиасы — по полному совпадению, длинные — по общему началу (форма слова:
+        // «померанец» ~ «померански», «вестхайленд» ~ «вест»)
+        const head = alias.length >= 5 ? alias.slice(0, 5) : alias;
+        const w = words.find((x) => x.startsWith(head) && x.length >= head.length);
+        if (w) return { canon, word: w };
+      }
+    }
+    return null;
+  };
+  let hit = findBreed(BREED_ALIASES);
+  let breed = hit ? hit.canon : '';
+  let breedWord = hit ? hit.word : '';
+  if (!breed) {
+    const dict = new Map();
+    for (const d of state.dogs) {
+      const b = (d.breed || '').toLowerCase().trim();
+      if (!b) continue;
+      for (const w of b.split(/\s+/)) {
+        if (w.length >= 4 && !dict.has(w)) dict.set(w, d.breed);
+      }
+    }
+    hit = findBreed(Array.from(dict, ([alias, canon]) => [alias, canon]));
+    if (hit) { breed = hit.canon; breedWord = hit.word; }
+  }
+  let rest = cleaned;
+  if (breed) {
+    const pat = breedWord || breed.toLowerCase();
+    rest = rest.split(pat).join(' ');
+  }
+  const nameWord = rest
+    .replace(/\+?\d[\d\s\-()]{7,18}\d/g, ' ')
+    .replace(/(\d[\d\s]{0,6})\s*(?:руб[а-яё]*\.?|₽|р(?![а-яё]))/gi, ' ')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2 && !/^\d+$/.test(w))[0] || '';
+  const name = nameWord ? nameWord[0].toUpperCase() + nameWord.slice(1) : '';
+  return { name, breed, ownerPhone: slot?.phone ? formatPhonePretty(slot.phone) : '' };
+}
+
 // «Озон» — стоп-слово: это услуга (озоновая ванна), а не кличка, в матчинге собак не участвует.
 const OZONE_RE = /(?:^|[\s,.;:!?()])озон(?:$|[\s,.;:!?()])/i;
 const OZONE_RE_G = /(?:^|[\s,.;:!?()])озон(?:$|[\s,.;:!?()])/gi;
@@ -1677,22 +1760,72 @@ function formatScheduleDate(dateStr) {
   return `${d.getDate()} ${MONTH_NAMES_GEN[d.getMonth()]}${yearSuffix}`;
 }
 
-function shortDayLabel(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00`);
-  return `${WEEKDAYS_SHORT_RU[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+// Локальная ISO-дата без toISOString: в часовых поясах восточнее UTC полночь локального дня
+// уходит в UTC предыдущего дня, и slice(0,10) вернул бы вчерашнее число.
+function localISO(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function getScheduleRibbonDates() {
+function mondayOf(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return localISO(d);
+}
+
+function getWeekDates(dateStr) {
+  const monday = mondayOf(dateStr);
+  return Array.from({ length: 7 }, (_, i) => shiftDate(monday, i));
+}
+
+// Занятый слот: есть текст записи или привязана собака; пустые окна не считаются
+function slotIsBusy(slot) {
+  return Boolean(
+    (slot.rawText && slot.rawText.trim()) ||
+    (slot.note && slot.note.trim()) ||
+    (slot.confirmedDogIds && slot.confirmedDogIds.length) ||
+    slot.dogId
+  );
+}
+
+function weekDayDotsHtml(day) {
+  if (!day) return '';
+  if (day.isDayOff) return '<span class="cell-off-mark">🌴</span>';
+  const busy = (day.slots || []).filter(slotIsBusy).length;
+  if (!busy) return '';
+  const shown = Math.min(busy, 6);
+  const cls = busy >= 5 ? 'high' : busy >= 3 ? 'med' : 'low';
+  return `<span class="cell-dots">${Array.from({ length: shown }, () => `<i class="wdot ${cls}"></i>`).join('')}</span>`;
+}
+
+function renderScheduleWeekGrid(date) {
+  const week = getWeekDates(date);
   const today = todayISO();
-  const dates = Object.keys(state.scheduleDays)
-    .filter((d) => d >= today && d <= shiftDate(today, 21))
-    .sort();
-  if (!dates.includes(today)) dates.unshift(today);
-  if (state.scheduleDate && !dates.includes(state.scheduleDate)) {
-    dates.push(state.scheduleDate);
-    dates.sort();
-  }
-  return dates;
+  const cells = week
+    .map((d) => {
+      const day = state.scheduleDays[d];
+      const dt = new Date(`${d}T00:00:00`);
+      const cls = [
+        'sched-day-cell',
+        d === date ? 'active' : '',
+        d === today && d !== date ? 'today' : '',
+        day?.isDayOff ? 'off' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `
+      <button type="button" class="${cls}" data-act="sched-date" data-date="${d}">
+        <span class="cell-dow">${WEEKDAYS_SHORT_RU[dt.getDay()]}</span>
+        <span class="cell-num">${Number(d.slice(8, 10))}</span>
+        ${weekDayDotsHtml(day)}
+      </button>`;
+    })
+    .join('');
+  return `
+    <div class="sched-week">
+      <button type="button" class="sched-nav sched-week-nav" data-act="sched-week-prev" aria-label="Предыдущая неделя">‹</button>
+      <div class="sched-week-grid">${cells}</div>
+      <button type="button" class="sched-nav sched-week-nav" data-act="sched-week-next" aria-label="Следующая неделя">›</button>
+    </div>`;
 }
 
 function plateAvatarHtml(dog, cls = '') {
@@ -1793,7 +1926,6 @@ function renderScheduleView() {
   const day = state.scheduleDays[date];
   const selDate = new Date(`${date}T00:00:00`);
   const weekday = WEEKDAYS_FULL_RU[selDate.getDay()];
-  const ribbon = getScheduleRibbonDates();
   const dayoffChip = `<button type="button" class="sched-dayoff-chip ${day?.isDayOff ? 'active' : ''}" data-act="sched-dayoff">🏖 Выходной</button>`;
 
   let body;
@@ -1834,14 +1966,7 @@ function renderScheduleView() {
       <button type="button" class="sched-chip sched-import-chip" data-act="sched-import">📋 Вставить график</button>
     </div>
 
-    <div class="sched-ribbon">
-      ${ribbon
-        .map(
-          (d) =>
-            `<button type="button" class="sched-ribbon-chip ${d === date ? 'active' : ''}" data-act="sched-date" data-date="${d}">${escapeHtml(shortDayLabel(d))}</button>`
-        )
-        .join('')}
-    </div>
+    ${renderScheduleWeekGrid(date)}
 
     ${body}`;
 }
@@ -2084,6 +2209,16 @@ function handleScheduleClick(e) {
     renderScheduleView();
     return;
   }
+  if (act === 'sched-week-prev') {
+    state.scheduleDate = shiftDate(date, -7);
+    renderScheduleView();
+    return;
+  }
+  if (act === 'sched-week-next') {
+    state.scheduleDate = shiftDate(date, 7);
+    renderScheduleView();
+    return;
+  }
   if (act === 'sched-today') {
     state.scheduleDate = todayISO();
     renderScheduleView();
@@ -2127,8 +2262,11 @@ function handleScheduleClick(e) {
     return;
   }
   if (act === 'slot-adddog' && slot) {
+    const draft = extractDogDraftFromSlot(slot);
     openDogForm(null, {
-      phone: slot.phone ? `+${phoneKey(slot.phone)}` : '',
+      name: draft.name || '',
+      breed: draft.breed || '',
+      phone: draft.ownerPhone || '',
       note: [slot.rawText, slot.note].filter(Boolean).join(' '),
       slotRef: { date, slotId: slot.id }
     });

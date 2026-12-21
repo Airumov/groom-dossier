@@ -1371,29 +1371,92 @@ button.contact-btn {
   margin-left: auto;
 }
 
-.sched-ribbon {
+.sched-week {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 6px;
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 10px;
 }
 
-.sched-ribbon-chip {
-  flex: 0 0 auto;
+.sched-week-nav {
+  width: 26px;
+  height: auto;
+  min-height: 52px;
+  border-radius: 10px;
+  font-size: 1.1rem;
+  padding: 0;
+}
+
+.sched-week-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.sched-day-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
   border: 1px solid var(--border);
-  background: transparent;
-  border-radius: 18px;
-  padding: 6px 11px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--text);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 4px 2px;
   cursor: pointer;
 }
 
-.sched-ribbon-chip.active {
+.sched-day-cell.today {
+  border-color: var(--sage);
+}
+
+.sched-day-cell.active {
+  border-color: var(--sage);
   background: var(--sage-soft);
-  color: var(--sage);
-  border-color: var(--sage-soft);
+}
+
+.sched-day-cell.off {
+  background: var(--surface-alt);
+  opacity: 0.75;
+}
+
+.cell-dow {
+  font-size: 0.62rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.cell-num {
+  font-weight: 750;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.cell-dots {
+  display: flex;
+  gap: 2px;
+}
+
+.wdot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--sage);
+}
+
+.wdot.low {
+  opacity: 0.4;
+}
+
+.wdot.high {
+  background: var(--warn);
+}
+
+.cell-off-mark {
+  font-size: 0.7rem;
+  line-height: 1;
 }
 
 .sched-slots {
