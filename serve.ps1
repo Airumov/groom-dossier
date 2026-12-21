@@ -5,7 +5,7 @@ $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$Port/")
 $listener.Start()
 
-Write-Host "GroomDossier server running at http://127.0.0.1:$Port/"
+Write-Host "AirGroom server running at http://127.0.0.1:$Port/"
 Write-Host "Press Ctrl+C to stop."
 
 $mimeTypes = @{

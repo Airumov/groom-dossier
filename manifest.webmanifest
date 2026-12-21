@@ -1,6 +1,6 @@
 {
-  "name": "ГрумДосье — База питомцев",
-  "short_name": "ГрумДосье",
+  "name": "AirGroom — База питомцев",
+  "short_name": "AirGroom",
   "description": "Удобное досье на собак для грумера: фото, поведение, контакты хозяев, история визитов и напоминания.",
   "start_url": "./index.html",
   "display": "standalone",

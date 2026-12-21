@@ -384,9 +384,9 @@ function buildVisitIcs(dog, dateISO) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//GroomDossier//RU',
+    'PRODID:-//AirGroom//RU',
     'BEGIN:VEVENT',
-    `UID:groom-${dog.id}-${dateISO}@groomdossier`,
+    `UID:groom-${dog.id}-${dateISO}@airgroom`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${dateISO.replace(/-/g, '')}`,
     `SUMMARY:${icsEscape(`Груминг: ${dog.name}`)}`,
@@ -757,7 +757,7 @@ function renderDossier(dogId) {
 
   $('dossierBody').querySelectorAll('.visit-del').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('Удалить этот визит из истории?')) return;
+      if (!(await confirmAsync('Удалить этот визит из истории?'))) return;
       await deleteVisit(btn.dataset.visitId);
       showToast('Визит удалён');
       await loadAll();
@@ -802,7 +802,7 @@ function renderBehaviorPicker() {
       e.stopPropagation();
       const tag = btn.dataset.deleteTag;
       if (DEFAULT_BEHAVIOR_TAGS.some((t) => t.label === tag)) return;
-      if (!confirm(`Удалить тег «${tag}» из списка пресетов?\n\nНа карточках собак тег останется, если он уже использован.`)) return;
+      if (!(await confirmAsync(`Удалить тег «${tag}» из списка пресетов?\n\nНа карточках собак тег останется, если он уже использован.`))) return;
       state.customTags = state.customTags.filter((t) => t !== tag);
       state.selectedTags = state.selectedTags.filter((t) => t !== tag);
       await setSetting('customBehaviorTags', state.customTags);
@@ -1199,6 +1199,40 @@ function renderRemindersTab() {
 
 // Stats Tab
 // Клиенты, у которых следующий визит (явный или по интервалу) уже просрочен
+// LTV и средний интервал: средний доход с платившего клиента и средняя частота визитов
+function buildClientAnalytics() {
+  const revenueByDog = new Map();
+  for (const v of state.visits) {
+    if (v.dogId && (v.price || 0) > 0) {
+      revenueByDog.set(v.dogId, (revenueByDog.get(v.dogId) || 0) + v.price);
+    }
+  }
+  const payingDogs = revenueByDog.size;
+  const totalClientRevenue = Array.from(revenueByDog.values()).reduce((s, x) => s + x, 0);
+  const avgLtv = payingDogs ? Math.round(totalClientRevenue / payingDogs) : 0;
+
+  const dogVisits = new Map();
+  for (const v of state.visits) {
+    if (!v.dogId || !v.date) continue;
+    if (!dogVisits.has(v.dogId)) dogVisits.set(v.dogId, []);
+    dogVisits.get(v.dogId).push(v.date);
+  }
+  const intervals = [];
+  for (const dates of dogVisits.values()) {
+    dates.sort();
+    for (let i = 1; i < dates.length; i++) {
+      const span = Math.round(
+        (new Date(`${dates[i]}T00:00:00`) - new Date(`${dates[i - 1]}T00:00:00`)) / 86400000
+      );
+      if (span > 0) intervals.push(span);
+    }
+  }
+  const avgInterval = intervals.length
+    ? Math.round(intervals.reduce((s, x) => s + x, 0) / intervals.length)
+    : 0;
+  return { payingDogs, avgLtv, avgInterval, intervalsCount: intervals.length };
+}
+
 function buildOverdueClients() {
   const today = todayISO();
   return state.dogs
@@ -1258,6 +1292,7 @@ function renderStatsTab() {
     (d) => state.visits.filter((v) => v.dogId === d.id).length >= 2
   ).length;
   const overdueClients = buildOverdueClients();
+  const clientStats = buildClientAnalytics();
 
   const segBtns = [
     ['month', 'Месяц'],
@@ -1324,6 +1359,14 @@ function renderStatsTab() {
         <div class="stat-val">${totalDogs ? Math.round((repeatClients / totalDogs) * 100) : 0}%</div>
         <div class="stat-label">Повторных (2+ визита)</div>
       </div>
+      <div class="stat-box">
+        <div class="stat-val">${clientStats.payingDogs ? formatMoney(clientStats.avgLtv) : '—'}</div>
+        <div class="stat-label">Средний доход с клиента</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val">${clientStats.intervalsCount ? clientStats.avgInterval : '—'}</div>
+        <div class="stat-label">Средний интервал, дн.</div>
+      </div>
     </div>
 
     <div class="dossier-card">
@@ -1373,14 +1416,14 @@ function renderStatsTab() {
   });
 }
 
-// Экспорт бэкапа в JSON; имя файла с текущей датой: groom-dossier-backup-YYYY-MM-DD.json
+// Экспорт бэкапа в JSON; имя файла с текущей датой: airgroom-backup-YYYY-MM-DD.json
 async function exportBackupToFile() {
   const data = await exportAllData();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `groom-dossier-backup-${todayISO()}.json`;
+  a.download = `airgroom-backup-${todayISO()}.json`;
   a.click();
   URL.revokeObjectURL(url);
   markBackupDone();
@@ -2144,7 +2187,7 @@ async function handleSaveSlot() {
 async function deleteSlot(date, slotId) {
   const day = state.scheduleDays[date];
   if (!day) return;
-  if (!confirm('Удалить слот из графика?')) return;
+  if (!(await confirmAsync('Удалить слот из графика?'))) return;
   day.slots = day.slots.filter((s) => s.id !== slotId);
   if (!day.slots.length && !day.isDayOff) delete state.scheduleDays[date];
   await saveScheduleDays();
@@ -2362,7 +2405,7 @@ function renderSettingsTab() {
     try {
       const text = await file.text();
       const json = JSON.parse(text);
-      const replace = confirm('Заменить текущую базу данными из файла?\n\nОК — заменить полностью\nОтмена — объединить (добавить к текущей)');
+      const replace = await confirmAsync('Заменить текущую базу данными из файла?\n\n«Заменить» — полная замена, «Объединить» — добавить к текущей.', 'Заменить', 'Объединить');
       const res = await importAllData(json, replace);
       markBackupDone();
       showToast(`Загружено: ${res.dogsCount} пит., ${res.visitsCount} виз.`);
@@ -2376,11 +2419,18 @@ function renderSettingsTab() {
 
   $('settingsDemoBtn').addEventListener('click', loadDemoData);
   $('clearAllBtn').addEventListener('click', async () => {
-    if (!confirm('Точно удалить ВСЕ карточки собак и историю визитов? Это действие необратимо.')) return;
+    if (!(await confirmAsync('Точно удалить ВСЕ карточки собак и историю визитов? Это действие необратимо.', 'Удалить всё'))) return;
     await clearAllData();
     showToast('База очищена');
     await loadAll();
   });
+
+  // Восстановление последней активной вкладки
+  const savedTab = localStorage.getItem('groomActiveTab');
+  if (savedTab && savedTab !== 'dogs') {
+    const savedBtn = document.querySelector(`.nav-item[data-tab="${savedTab}"]`);
+    if (savedBtn) savedBtn.click();
+  }
 }
 
 async function loadDemoData() {
@@ -2464,6 +2514,45 @@ async function loadDemoData() {
   await loadAll();
 }
 
+// Свайп вниз закрывает модалки-шторки (как в нативных приложениях).
+// Тач, начавшийся на интерактивном элементе, не считается; если скроллируемый
+// контент уже прокручен вниз — свайп это скролл, а не закрытие.
+function isScrolledFromTop(el) {
+  let node = el;
+  while (node && node !== document.body) {
+    if (node.scrollHeight > node.clientHeight + 4 && node.scrollTop > 2) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function bindModalSheetSwipe() {
+  document.querySelectorAll('.modal > .modal-sheet').forEach((sheet) => {
+    let startX = 0;
+    let startY = 0;
+    let active = false;
+    sheet.addEventListener('touchstart', (e) => {
+      if (!e.touches.length) return;
+      if (e.target.closest('input, textarea, select, button, a, label')) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      active = true;
+    }, { passive: true });
+    sheet.addEventListener('touchend', (e) => {
+      if (!active) return;
+      active = false;
+      const touch = e.changedTouches && e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      if (dy > 80 && Math.abs(dx) < dy * 0.8 && !isScrolledFromTop(e.target)) {
+        const modal = sheet.closest('.modal');
+        if (modal && !modal.classList.contains('hidden')) uiCloseLayer(modal.id);
+      }
+    }, { passive: true });
+  });
+}
+
 // Event Wiring
 function setupEvents() {
   // Bottom Nav
@@ -2471,6 +2560,7 @@ function setupEvents() {
     btn.addEventListener('click', () => {
       const tab = btn.dataset.tab;
       state.activeTab = tab;
+      try { localStorage.setItem('groomActiveTab', tab); } catch (err) {}
       document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
       updateHeader();
@@ -2520,6 +2610,24 @@ function setupEvents() {
   $('bindDogCloseBtn').addEventListener('click', () => uiCloseLayer('bindDogModal'));
   $('bindDogSearch').addEventListener('input', renderBindDogList);
   $('bindDogList').addEventListener('click', handleBindDogClick);
+
+  // Confirm modal
+  $('confirmOkBtn').addEventListener('click', () => {
+    const cb = confirmOkCb;
+    confirmOkCb = null;
+    confirmCancelCb = null;
+    uiCloseLayer('confirmModal');
+    if (cb) cb();
+  });
+  $('confirmCancelBtn').addEventListener('click', () => {
+    const cb = confirmCancelCb;
+    confirmOkCb = null;
+    confirmCancelCb = null;
+    uiCloseLayer('confirmModal');
+    if (cb) cb();
+  });
+
+  bindModalSheetSwipe();
 
   // Filters
   $('filterBar').querySelectorAll('.filter-chip').forEach((chip) => {
@@ -2624,7 +2732,7 @@ function setupEvents() {
   $('deleteDogBtn').addEventListener('click', async () => {
     const id = $('dogIdInput').value;
     if (!id) return;
-    if (!confirm('Удалить карточку этого питомца и всю его историю визитов?')) return;
+    if (!(await confirmAsync('Удалить карточку этого питомца и всю его историю визитов?'))) return;
     await deleteDogAndVisits(id);
     uiCloseLayer('dogFormModal');
     uiCloseLayer('dossierModal');
@@ -2901,6 +3009,21 @@ function closeLayerOnly(id) {
   $(id).classList.add('hidden');
   if (id === 'dossierModal') state.currentDossierDogId = null;
   if (id === 'photoLightbox') resetLightboxZoom();
+}
+
+// Своя шторка подтверждения вместо системного confirm(): две кнопки, промис.
+let confirmOkCb = null;
+let confirmCancelCb = null;
+
+function confirmAsync(message, okLabel = 'Удалить', cancelLabel = 'Отмена') {
+  return new Promise((resolve) => {
+    $('confirmText').textContent = message;
+    $('confirmOkBtn').textContent = okLabel;
+    $('confirmCancelBtn').textContent = cancelLabel;
+    confirmOkCb = () => resolve(true);
+    confirmCancelCb = () => resolve(false);
+    openLayer('confirmModal');
+  });
 }
 
 function openLayer(id) {

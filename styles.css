@@ -1300,6 +1300,7 @@ button.contact-btn {
 
 .sched-title {
   text-align: center;
+  pointer-events: none;
 }
 
 .sched-date {
@@ -1317,6 +1318,7 @@ button.contact-btn {
 }
 
 .sched-dayoff-chip {
+  pointer-events: auto;
   border: none;
   border-radius: 12px;
   padding: 2px 8px;
@@ -1333,6 +1335,9 @@ button.contact-btn {
 }
 
 .sched-nav {
+  position: relative;
+  z-index: 5;
+  pointer-events: auto;
   width: 42px;
   height: 42px;
   border-radius: 12px;
@@ -1521,13 +1526,14 @@ button.contact-btn {
 
 .slot-icons {
   display: flex;
-  gap: 2px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .slot-icon-btn {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border: none;
   border-radius: 8px;
@@ -1545,6 +1551,34 @@ button.contact-btn {
 
 .slot-icon-btn.slot-del {
   color: var(--danger);
+}
+
+.slot-icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+}
+
+.confirm-sheet {
+  max-width: 360px;
+  margin: 0 auto;
+}
+
+.confirm-text {
+  margin: 0 0 14px;
+  white-space: pre-line;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.confirm-actions .btn {
+  flex: 1;
+  min-height: 44px;
 }
 
 .slot-plates {

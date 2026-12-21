@@ -1,4 +1,4 @@
-const CACHE_NAME = 'groom-dossier-v18';
+const CACHE_NAME = 'airgroom-v21';
 const ASSETS = [
   './',
   './index.html',

@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#E07A5F">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="ГрумДосье">
-  <title>ГрумДосье — База питомцев</title>
+  <meta name="apple-mobile-web-app-title" content="AirGroom">
+  <title>AirGroom — База питомцев</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
@@ -255,7 +255,7 @@
         <div class="form-row-2">
           <div class="form-group">
             <label for="ownerPhoneInput">Телефон</label>
-            <input id="ownerPhoneInput" type="tel" placeholder="+7 999 123-45-67">
+            <input id="ownerPhoneInput" type="tel" autocomplete="tel" placeholder="+7 999 123-45-67">
           </div>
           <div class="form-group">
             <label for="ownerMessengerInput">Telegram / Ник</label>
@@ -410,7 +410,7 @@
         </div>
         <div class="form-group">
           <label for="slotPhoneInput">Телефон хозяина (необязательно)</label>
-          <input id="slotPhoneInput" type="tel" inputmode="tel" placeholder="+7 902 831 56 84">
+          <input id="slotPhoneInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 902 831 56 84">
         </div>
         <div class="form-group">
           <label for="slotNoteInput">Заметка / кличка</label>
@@ -431,6 +431,22 @@
       <div class="sheet-body">
         <input id="bindDogSearch" type="search" placeholder="Поиск по кличке или хозяину..." autocomplete="off">
         <div id="bindDogList" class="bind-dog-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIRM -->
+  <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet bottom-sheet confirm-sheet">
+      <div class="sheet-header">
+        <span class="sheet-title">Подтверждение</span>
+      </div>
+      <div class="sheet-body">
+        <p id="confirmText" class="confirm-text"></p>
+        <div class="confirm-actions">
+          <button id="confirmCancelBtn" class="btn btn-secondary" type="button">Отмена</button>
+          <button id="confirmOkBtn" class="btn btn-danger-outline" type="button">Удалить</button>
+        </div>
       </div>
     </div>
   </div>

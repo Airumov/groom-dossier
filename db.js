@@ -130,7 +130,7 @@ export async function exportAllData() {
   const normDogs = await Promise.all(dogs.map(normalizePhotosInRecord));
   const normVisits = await Promise.all(visits.map(normalizePhotosInRecord));
   return {
-    app: 'GroomDossier',
+    app: 'AirGroom',
     version: 1,
     exportedAt: new Date().toISOString(),
     dogs: normDogs,
