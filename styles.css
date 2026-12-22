@@ -543,6 +543,7 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  will-change: transform;
 }
 
 .full-sheet {
@@ -1397,6 +1398,26 @@ button.contact-btn {
   gap: 4px;
 }
 
+.sched-days-wrap {
+  overflow: hidden;
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.sched-days-track {
+  display: flex;
+  align-items: flex-start;
+  width: 300%;
+  transform: translate3d(-33.3333%, 0, 0);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sched-days-panel {
+  width: 33.3333%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
 
 
 
@@ -1758,6 +1779,54 @@ button.contact-btn {
 .bind-dog-meta {
   font-size: 0.85rem;
   color: var(--text-muted);
+}
+
+.import-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.import-hint-label {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  min-width: 0;
+}
+
+.import-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.import-paste-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 650;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.import-clear-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  border-radius: 50%;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
 }
 
 .sched-preview {

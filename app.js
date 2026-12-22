@@ -2027,6 +2027,30 @@ function renderSlotCard(date, slot, isDayOff) {
     </div>`;
 }
 
+// Тело одного дня графика (пустой день / карточки слотов + кнопка) — панель дневной карусели.
+function renderDayBody(date) {
+  const day = state.scheduleDays[date];
+  if (!day || (!day.slots.length && !day.isDayOff)) {
+    return `
+      <div class="empty-state">
+        <div class="empty-emoji">🗓</div>
+        <h2 class="empty-title">На этот день графика нет</h2>
+        <p class="dog-breed">Вставь расписание из мессенджера — даты, время и клички распознаются сами.</p>
+        <button type="button" class="btn btn-primary" data-act="sched-import">📋 Вставить график</button>
+        <button type="button" class="btn btn-secondary" data-act="sched-addslot" style="margin-top:8px;">+ Слот вручную</button>
+      </div>`;
+  }
+  return `
+      ${
+        day.slots.length
+          ? `<div class="sched-slots">${day.slots
+              .map((s) => renderSlotCard(date, s, day.isDayOff))
+              .join('')}</div>`
+          : ''
+      }
+      <button type="button" class="btn btn-secondary" data-act="sched-addslot">+ Слот</button>`;
+}
+
 function renderScheduleView() {
   applyRemindersMode();
   const container = $('scheduleView');
@@ -2038,27 +2062,7 @@ function renderScheduleView() {
   const weekday = WEEKDAYS_FULL_RU[selDate.getDay()];
   const dayoffChip = `<button type="button" class="sched-dayoff-chip ${day?.isDayOff ? 'active' : ''}" data-act="sched-dayoff">🏖 Выходной</button>`;
 
-  let body;
-  if (!day || (!day.slots.length && !day.isDayOff)) {
-    body = `
-      <div class="empty-state">
-        <div class="empty-emoji">🗓</div>
-        <h2 class="empty-title">На этот день графика нет</h2>
-        <p class="dog-breed">Вставь расписание из мессенджера — даты, время и клички распознаются сами.</p>
-        <button type="button" class="btn btn-primary" data-act="sched-import">📋 Вставить график</button>
-        <button type="button" class="btn btn-secondary" data-act="sched-addslot" style="margin-top:8px;">+ Слот вручную</button>
-      </div>`;
-  } else {
-    body = `
-      ${
-        day.slots.length
-          ? `<div class="sched-slots">${day.slots
-              .map((s) => renderSlotCard(date, s, day.isDayOff))
-              .join('')}</div>`
-          : ''
-      }
-      <button type="button" class="btn btn-secondary" data-act="sched-addslot">+ Слот</button>`;
-  }
+  const body = renderDayBody(date);
 
   container.innerHTML = `
     <div class="sched-header">
@@ -2078,17 +2082,110 @@ function renderScheduleView() {
 
     ${renderScheduleWeekGrid(date)}
 
-    ${body}`;
+    <div class="sched-days-wrap" id="schedDaysWrap">
+      <div class="sched-days-track" id="schedDaysTrack">
+        ${[shiftDate(date, -1), date, shiftDate(date, 1)]
+          .map((d) => `<div class="sched-days-panel">${renderDayBody(d)}</div>`)
+          .join('')}
+      </div>
+    </div>`;
   bindScheduleWeekSwipe();
+  bindScheduleDaySwipe();
+}
+
+// Тактильная карусель дней: трек [вчера, сегодня, завтра] следует за пальцем,
+// ось блокируется при первом сдвиге > 8px (горизонталь забирает жест, вертикаль — скролл).
+function bindScheduleDaySwipe() {
+  const wrap = $('schedDaysWrap');
+  const track = $('schedDaysTrack');
+  if (!wrap || !track) return;
+  const REST = 'translate3d(-33.3333%, 0, 0)';
+  const PREV = 'translate3d(0%, 0, 0)';
+  const NEXT = 'translate3d(-66.6666%, 0, 0)';
+  let startX = 0;
+  let startY = 0;
+  let dragging = false;
+  let locked = false;
+  let lockAxis = null;
+
+  wrap.addEventListener('touchstart', (e) => {
+    if (!e.touches.length || locked) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    dragging = true;
+    lockAxis = null;
+    track.style.transition = 'none';
+  }, { passive: true });
+
+  wrap.addEventListener('touchmove', (e) => {
+    if (!dragging || locked || !e.touches.length) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (lockAxis === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      lockAxis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+    }
+    if (lockAxis !== 'x') return; // вертикаль — нативный скролл страницы
+    e.preventDefault();
+    track.style.transform = `translate3d(calc(-33.3333% + ${dx}px), 0, 0)`;
+  }, { passive: false });
+
+  wrap.addEventListener('touchend', (e) => {
+    if (!dragging || locked) return;
+    dragging = false;
+    if (lockAxis !== 'x') return;
+    const touch = e.changedTouches && e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - startX;
+    track.style.transition = 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)';
+    if (Math.abs(dx) > 65) {
+      locked = true;
+      const dir = dx > 0 ? -1 : 1; // вправо — вчера (-1), влево — завтра (+1)
+      track.style.transform = dx > 0 ? PREV : NEXT;
+      setTimeout(() => {
+        state.scheduleDate = shiftDate(state.scheduleDate, dir);
+        renderScheduleView();
+        locked = false;
+      }, 250);
+      return;
+    }
+    track.style.transform = REST;
+  }, { passive: true });
 }
 
 function openScheduleImport() {
   $('scheduleImportInput').value = '';
   $('scheduleImportPreview').innerHTML = '';
+  updateImportClearVisibility();
   openLayer('scheduleImportModal');
 }
 
+// Быстрая вставка графика из буфера обмена.
+// Ошибка доступа (iOS Safari, не-HTTPS) — фокус на поле и подсказка вставить вручную.
+async function pasteScheduleFromClipboard() {
+  const ta = $('scheduleImportInput');
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text || !text.trim()) {
+      showToast('Буфер обмена пуст');
+      return;
+    }
+    ta.value = text;
+    ta.focus();
+    updateScheduleImportPreview();
+    showToast('Текст вставлен');
+  } catch (err) {
+    ta.focus();
+    showToast('Нажмите на поле и выберите «Вставить»');
+  }
+}
+
+function updateImportClearVisibility() {
+  const btn = $('scheduleClearBtn');
+  if (btn) btn.classList.toggle('hidden', !$('scheduleImportInput').value.trim());
+}
+
 function updateScheduleImportPreview() {
+  updateImportClearVisibility();
   const parsed = parseScheduleText($('scheduleImportInput').value);
   const entries = Object.keys(parsed.days).sort();
   $('scheduleImportPreview').innerHTML = entries.length
@@ -2566,30 +2663,88 @@ function isScrolledFromTop(el) {
   return false;
 }
 
+// Тактильное закрытие шторок: модалка следует за пальцем вниз, как нативный bottom-sheet.
+// Жест активируется при движении вниз, если тач начался в шапке или прокручиваемая область
+// стоит в начале; вертикальный скролл внутри модалки остаётся нативным.
 function bindModalSheetSwipe() {
   document.querySelectorAll('.modal > .modal-sheet').forEach((sheet) => {
+    const modal = sheet.closest('.modal');
+    if (!modal) return;
     let startX = 0;
     let startY = 0;
-    let active = false;
+    let startTime = 0;
+    let isDragging = false;
+    let fromHeader = false;
+    let lastOffset = 0;
+
+    const findScrollEl = (target) => {
+      let node = target;
+      while (node && node !== document.body) {
+        if (node.scrollHeight > node.clientHeight + 4) return node;
+        node = node.parentElement;
+      }
+      return null;
+    };
+
     sheet.addEventListener('touchstart', (e) => {
-      if (!e.touches.length) return;
-      if (e.target.closest('input, textarea, select, button, a, label')) return;
+      if (!e.touches.length || isDragging) return;
+      if (e.target.closest('input, textarea, select')) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
-      active = true;
+      startTime = Date.now();
+      fromHeader = Boolean(e.target.closest('.sheet-header'));
+      lastOffset = 0;
     }, { passive: true });
-    sheet.addEventListener('touchend', (e) => {
-      if (!active) return;
-      active = false;
-      const touch = e.changedTouches && e.changedTouches[0];
-      if (!touch) return;
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
-      if (dy > 80 && Math.abs(dx) < dy * 0.8 && !isScrolledFromTop(e.target)) {
-        const modal = sheet.closest('.modal');
-        if (modal && !modal.classList.contains('hidden')) uiCloseLayer(modal.id);
+
+    sheet.addEventListener('touchmove', (e) => {
+      if (!e.touches.length) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      if (!isDragging) {
+        if (dy <= 8 || Math.abs(dy) <= Math.abs(dx) * 1.2) return;
+        const sc = fromHeader ? null : findScrollEl(e.target);
+        if (sc && sc.scrollTop > 0) return;
+        isDragging = true;
+        sheet.style.transition = 'none';
       }
-    }, { passive: true });
+      e.preventDefault();
+      lastOffset = Math.max(0, dy);
+      sheet.style.transform = `translate3d(0, ${lastOffset}px, 0)`;
+      const h = sheet.clientHeight || 1;
+      modal.style.opacity = Math.max(0, 1 - lastOffset / (h * 0.9)).toFixed(3);
+    }, { passive: false });
+
+    const releaseDrag = (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      const offset = lastOffset;
+      lastOffset = 0;
+      sheet.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      if (e.type === 'touchcancel') {
+        sheet.style.transform = 'translate3d(0, 0, 0)';
+        modal.style.opacity = '';
+        return;
+      }
+      const touch = e.changedTouches && e.changedTouches[0];
+      const dx = touch ? touch.clientX - startX : 0;
+      const dyTotal = touch ? touch.clientY - startY : offset;
+      const velocity = offset / Math.max(1, Date.now() - startTime);
+      if (offset > 110 || velocity > 0.55) {
+        sheet.style.transform = 'translate3d(0, 100%, 0)';
+        modal.style.opacity = '0';
+        setTimeout(() => {
+          sheet.style.transform = '';
+          sheet.style.transition = '';
+          modal.style.opacity = '';
+          if (!modal.classList.contains('hidden')) uiCloseLayer(modal.id);
+        }, 240);
+      } else {
+        sheet.style.transform = 'translate3d(0, 0, 0)';
+        modal.style.opacity = '';
+      }
+    };
+    sheet.addEventListener('touchend', releaseDrag, { passive: true });
+    sheet.addEventListener('touchcancel', releaseDrag, { passive: true });
   });
 }
 
@@ -2643,6 +2798,11 @@ function setupEvents() {
   });
   $('scheduleView').addEventListener('click', handleScheduleClick);
   $('scheduleImportInput').addEventListener('input', updateScheduleImportPreview);
+  $('schedulePasteBtn').addEventListener('click', pasteScheduleFromClipboard);
+  $('scheduleClearBtn').addEventListener('click', () => {
+    $('scheduleImportInput').value = '';
+    updateScheduleImportPreview();
+  });
   $('scheduleImportCloseBtn').addEventListener('click', () => uiCloseLayer('scheduleImportModal'));
   $('scheduleImportSaveBtn').addEventListener('click', handleScheduleImport);
   $('slotFormCloseBtn').addEventListener('click', () => uiCloseLayer('slotFormModal'));
@@ -3068,7 +3228,16 @@ function confirmAsync(message, okLabel = 'Удалить', cancelLabel = 'Отм
 
 function openLayer(id) {
   layerStack.push(id);
-  $(id).classList.remove('hidden');
+  const el = $(id);
+  if (el) {
+    const sheet = el.querySelector('.modal-sheet');
+    if (sheet) {
+      sheet.style.transform = '';
+      sheet.style.transition = '';
+    }
+    el.style.opacity = '';
+    el.classList.remove('hidden');
+  }
   try {
     history.pushState({ groomLayer: true }, '');
     pushedStates++;

@@ -381,7 +381,13 @@
       </div>
       <div class="sheet-body form-stack">
         <div class="form-group">
-          <label for="scheduleImportInput">Вставь сообщение из мессенджера</label>
+          <div class="import-hint-row">
+            <label for="scheduleImportInput" class="import-hint-label">Вставь сообщение из мессенджера</label>
+            <span class="import-hint-actions">
+              <button id="schedulePasteBtn" type="button" class="import-paste-btn">📋 Вставить</button>
+              <button id="scheduleClearBtn" type="button" class="import-clear-btn hidden" aria-label="Очистить">✕</button>
+            </span>
+          </div>
           <textarea id="scheduleImportInput" rows="10" placeholder="17 декабря четверг&#10;11:00 Шпиц Умка озон 1600р&#10;+79028315684&#10;(Напомнить!!)&#10;ВЫХОДНОЙ"></textarea>
         </div>
         <div id="scheduleImportPreview" class="sched-preview"></div>
