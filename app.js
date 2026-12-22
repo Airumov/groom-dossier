@@ -106,9 +106,9 @@ function todayISO() {
 
 function addWeeksISO(dateStr, weeks) {
   if (!dateStr || !weeks) return '';
-  const d = new Date(`${dateStr}T12:00:00`);
+  const d = new Date(`${dateStr}T00:00:00`);
   d.setDate(d.getDate() + Number(weeks) * 7);
-  return d.toISOString().slice(0, 10);
+  return localISO(d);
 }
 
 function diffDaysFromToday(dateStr) {
@@ -236,7 +236,7 @@ function getDogAgeDisplay(dog) {
 function birthDateMonthsAgo(months) {
   const d = new Date();
   d.setMonth(d.getMonth() - months);
-  return d.toISOString().slice(0, 10);
+  return localISO(d);
 }
 
 function compressImage(file, maxSize = 720, quality = 0.78) {
@@ -1284,7 +1284,7 @@ function renderStatsTab() {
 
   // Клиентская аналитика
   const totalDogs = state.dogs.length;
-  const ninetyDaysAgo = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+  const ninetyDaysAgo = localISO(new Date(Date.now() - 90 * 86400000));
   const activeClients = state.dogs.filter((d) =>
     state.visits.some((v) => v.dogId === d.id && (v.date || '') >= ninetyDaysAgo)
   ).length;
@@ -1794,7 +1794,7 @@ function applyRemindersMode() {
 function shiftDate(dateStr, delta) {
   const d = new Date(`${dateStr}T00:00:00`);
   d.setDate(d.getDate() + delta);
-  return d.toISOString().slice(0, 10);
+  return localISO(d);
 }
 
 function formatScheduleDate(dateStr) {
@@ -1840,17 +1840,18 @@ function weekDayDotsHtml(day) {
   return `<span class="cell-dots">${Array.from({ length: shown }, () => `<i class="wdot ${cls}"></i>`).join('')}</span>`;
 }
 
-function renderScheduleWeekGrid(date) {
-  const week = getWeekDates(date);
+// Недельный мини-календарь: карусель из 3 панелей (прошлая/текущая/следующая неделя).
+// Живой свайп с отслеживанием пальца — см. bindScheduleWeekSwipe.
+function renderScheduleWeekCells(week, selectedDate) {
   const today = todayISO();
-  const cells = week
+  return week
     .map((d) => {
       const day = state.scheduleDays[d];
       const dt = new Date(`${d}T00:00:00`);
       const cls = [
         'sched-day-cell',
-        d === date ? 'active' : '',
-        d === today && d !== date ? 'today' : '',
+        d === selectedDate ? 'active' : '',
+        d === today && d !== selectedDate ? 'today' : '',
         day?.isDayOff ? 'off' : ''
       ]
         .filter(Boolean)
@@ -1863,38 +1864,77 @@ function renderScheduleWeekGrid(date) {
       </button>`;
     })
     .join('');
-  return `
-    <div class="sched-week-grid" id="schedWeekGrid">${cells}</div>`;
 }
 
-// Свайп-карусель недель: влево — следующая неделя (+7 дней), вправо — предыдущая (-7).
+function renderScheduleWeekGrid(date) {
+  const monday = mondayOf(date);
+  const panels = [shiftDate(monday, -7), monday, shiftDate(monday, 7)]
+    .map((m) => getWeekDates(m))
+    .map((week) => `<div class="sched-week-panel">${renderScheduleWeekCells(week, date)}</div>`)
+    .join('');
+  return `
+    <div class="sched-week-wrap" id="schedWeekWrap">
+      <div class="sched-week-track" id="schedWeekTrack">${panels}</div>
+    </div>`;
+}
+
+// Свайп-карусель недель: трек из 3 панелей следует за пальцем, на отпускание —
+// доводка до соседней недели (порог 55px или быстрый смах), затем смена даты ±7.
 // Тап без сдвига не перехватывается — выбор дня остаётся на обычном click.
 function bindScheduleWeekSwipe() {
-  const grid = $('schedWeekGrid');
-  if (!grid) return;
+  const wrap = $('schedWeekWrap');
+  const track = $('schedWeekTrack');
+  if (!wrap || !track) return;
+  const REST = 'translate3d(-33.3333%, 0, 0)';
+  const PREV = 'translate3d(0%, 0, 0)';
+  const NEXT = 'translate3d(-66.6666%, 0, 0)';
   let startX = 0;
   let startY = 0;
-  let active = false;
-  grid.addEventListener('touchstart', (e) => {
-    if (!e.touches.length) return;
+  let startT = 0;
+  let dragging = false;
+  let locked = false;
+
+  wrap.addEventListener('touchstart', (e) => {
+    if (!e.touches.length || locked) return;
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
-    active = true;
+    startT = Date.now();
+    dragging = true;
+    track.style.transition = 'none';
   }, { passive: true });
-  grid.addEventListener('touchend', (e) => {
-    if (!active) return;
-    active = false;
+
+  wrap.addEventListener('touchmove', (e) => {
+    if (!dragging || locked || !e.touches.length) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      const max = wrap.clientWidth * 0.9;
+      const clamped = Math.max(-max, Math.min(max, dx));
+      track.style.transform = `translate3d(calc(-33.3333% + ${clamped}px), 0, 0)`;
+    }
+  }, { passive: true });
+
+  wrap.addEventListener('touchend', (e) => {
+    if (!dragging || locked) return;
+    dragging = false;
     const touch = e.changedTouches && e.changedTouches[0];
     if (!touch) return;
     const dx = touch.clientX - startX;
     const dy = touch.clientY - startY;
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-      const dir = dx < 0 ? 1 : -1;
-      state.scheduleDate = shiftDate(state.scheduleDate, dir * 7);
-      renderScheduleView();
-      const fresh = $('schedWeekGrid');
-      if (fresh) fresh.classList.add(dir > 0 ? 'slide-next' : 'slide-prev');
+    const fling = Math.abs(dx) > 30 && Date.now() - startT < 220;
+    track.style.transition = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
+    if ((Math.abs(dx) > 55 || fling) && Math.abs(dx) > Math.abs(dy)) {
+      locked = true;
+      const dir = dx < 0 ? 1 : -1; // влево — следующая неделя (+7), вправо — предыдущая (-7)
+      track.style.transform = dir > 0 ? NEXT : PREV;
+      setTimeout(() => {
+        state.scheduleDate = shiftDate(state.scheduleDate, dir * 7);
+        renderScheduleView();
+        locked = false;
+      }, 260);
+      return;
     }
+    track.style.transform = REST;
   }, { passive: true });
 }
 

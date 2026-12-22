@@ -1376,42 +1376,32 @@ button.contact-btn {
   margin-left: auto;
 }
 
-.sched-week-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
+.sched-week-wrap {
+  overflow: hidden;
+  width: 100%;
+  touch-action: pan-y;
   margin-bottom: 10px;
 }
 
-@keyframes schedWeekNext {
-  from {
-    opacity: 0.15;
-    transform: translateX(18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+.sched-week-track {
+  display: flex;
+  width: 300%;
+  transform: translate3d(-33.3333%, 0, 0);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@keyframes schedWeekPrev {
-  from {
-    opacity: 0.15;
-    transform: translateX(-18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+.sched-week-panel {
+  width: 33.3333%;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
 }
 
-.sched-week-grid.slide-next {
-  animation: schedWeekNext 0.22s ease-out;
-}
 
-.sched-week-grid.slide-prev {
-  animation: schedWeekPrev 0.22s ease-out;
-}
+
+
+
+
 
 .sched-day-cell {
   display: flex;
